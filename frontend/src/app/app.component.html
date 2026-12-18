@@ -1,0 +1,20 @@
+@if (isLogin) {
+  <router-outlet />
+} @else {
+  <div class="shell">
+    <aside>
+      <div class="logo"><span>DS</span><strong>DataStraw</strong></div>
+      <nav>
+        <a routerLink="/dashboard" routerLinkActive="active">▦ Dashboard</a>
+        <a routerLink="/employees" routerLinkActive="active">♙ Employees</a>
+        <a routerLink="/rosters" routerLinkActive="active">▦ Roster</a>
+        <a href="http://127.0.0.1:8000/docs" target="_blank">◆ API docs</a>
+      </nav>
+      <button class="logout" (click)="logout()">↪ Sign out</button>
+    </aside>
+    <main>
+      <header class="topbar"><span>Smart operations</span><div class="avatar">{{name[0]}}</div></header>
+      <router-outlet />
+    </main>
+  </div>
+}
