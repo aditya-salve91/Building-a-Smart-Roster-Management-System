@@ -1,0 +1,203 @@
+from datetime import date
+from fastapi.testclient import TestClient
+from sqlalchemy import create_engine
+from sqlalchemy.orm import sessionmaker
+from sqlalchemy.pool import StaticPool
+
+from app.database import Base, get_db
+from app.main import app
+from app.seed import seed_database
+
+
+def _make_client():
+    engine = create_engine(
+        "sqlite://",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+    TestingSessionLocal = sessionmaker(bind=engine, autoflush=False, autocommit=False)
+    Base.metadata.create_all(bind=engine)
+    with TestingSessionLocal() as db:
+        seed_database(db)
+
+    def override_get_db():
+        db = TestingSessionLocal()
+        try:
+            yield db
+        finally:
+            db.close()
+
+    app.dependency_overrides[get_db] = override_get_db
+    return TestClient(app), engine
+
+
+def _login(client: TestClient, email: str, password: str) -> dict:
+    resp = client.post("/api/v1/auth/login", json={"email": email, "password": password})
+    assert resp.status_code == 200, resp.text
+    token = resp.json()["access_token"]
+    return {"Authorization": f"Bearer {token}"}
+
+
+def test_full_end_to_end_api_workflow():
+    client, engine = _make_client()
+    try:
+        # 1. Health check
+        assert client.get("/api/v1/health").status_code == 200
+
+        # 2. Invalid credentials rejected
+        assert client.post("/api/v1/auth/login", json={"email": "admin@datastraw.com", "password": "wrong"}).status_code == 401
+
+        # 3. Protected route requires auth
+        assert client.get("/api/v1/employees").status_code == 401
+
+        # 4. Admin login + /me + /refresh
+        admin_hdr = _login(client, "admin@datastraw.com", "admin")
+        me = client.get("/api/v1/auth/me", headers=admin_hdr)
+        assert me.status_code == 200
+        assert me.json()["role"] == "admin"
+
+        ref = client.post("/api/v1/auth/refresh", headers=admin_hdr)
+        assert ref.status_code == 200
+        assert "access_token" in ref.json()
+
+        # 5. Employee role cannot access admin employees list or generate rosters
+        emp_hdr = _login(client, "employee@datastraw.com", "employee")
+        assert client.get("/api/v1/employees", headers=emp_hdr).status_code == 403
+        assert client.post("/api/v1/rosters/generate", json={"year": 2026, "month": 12}, headers=emp_hdr).status_code == 403
+
+        # 6. Create Employee, Brand, Process, Pod, Assignment
+        pod = client.post("/api/v1/pods", json={"name": "Pod QA", "description": "QA pod"}, headers=admin_hdr)
+        assert pod.status_code == 201, pod.text
+        pod_id = pod.json()["id"]
+
+        emp = client.post("/api/v1/employees", json={
+            "employee_code": "EMP-QA-1",
+            "full_name": "QA Tester",
+            "email": "qa1@datastraw.com",
+            "phone": "1234567890",
+            "pod_id": pod_id,
+            "joining_date": "2026-01-01",
+            "designation": "Operations Executive",
+            "weekly_off_preference": 6,
+            "max_working_days": 26,
+            "max_daily_hours": 8,
+            "skills": "Customer Support",
+        }, headers=admin_hdr)
+        assert emp.status_code == 201, emp.text
+        emp_id = emp.json()["id"]
+
+        brand = client.post("/api/v1/brands", json={"name": "Brand QA", "description": "Test brand"}, headers=admin_hdr)
+        assert brand.status_code == 201, brand.text
+        brand_id = brand.json()["id"]
+
+        rule = client.put(f"/api/v1/brands/{brand_id}/rules", json={
+            "operating_mode": "365",
+            "default_minimum_staffing": 1,
+        }, headers=admin_hdr)
+        assert rule.status_code == 200
+
+        proc = client.post("/api/v1/processes", json={
+            "name": "Customer Support",
+            "brand_id": brand_id,
+            "minimum_staffing": 1,
+            "required_hours": 8,
+            "priority": 1,
+        }, headers=admin_hdr)
+        assert proc.status_code == 201, proc.text
+        proc_id = proc.json()["id"]
+
+        assign = client.post("/api/v1/assignments", json={
+            "employee_id": emp_id,
+            "brand_id": brand_id,
+            "process_id": proc_id,
+            "start_date": "2026-01-01",
+            "allocation_percentage": 100,
+            "priority": 1,
+        }, headers=admin_hdr)
+        assert assign.status_code == 201, assign.text
+
+        # 7. Submit & approve leave
+        leave = client.post("/api/v1/leaves", json={
+            "employee_id": emp_id,
+            "leave_type": "planned",
+            "start_date": "2026-12-10",
+            "end_date": "2026-12-10",
+            "reason": "Test leave",
+        }, headers=admin_hdr)
+        assert leave.status_code == 201, leave.text
+        leave_id = leave.json()["id"]
+        assert leave.json()["status"] == "pending"
+
+        approved = client.post(f"/api/v1/leaves/{leave_id}/approve", headers=admin_hdr)
+        assert approved.status_code == 200
+        assert approved.json()["status"] == "approved"
+
+        # 8. Generate monthly roster
+        roster_resp = client.post("/api/v1/rosters/generate", json={"year": 2026, "month": 12, "brand_id": brand_id}, headers=admin_hdr)
+        assert roster_resp.status_code == 200, roster_resp.text
+        roster = roster_resp.json()
+        roster_id = roster["id"]
+        assert len(roster["entries"]) > 0
+        # Dec 10 has approved leave -> should have insufficient_staffing conflict
+        dec10_conflicts = [c for c in roster["conflicts"] if c["date"] == "2026-12-10" and c["conflict_type"] == "insufficient_staffing"]
+        assert len(dec10_conflicts) == 1
+
+        # 9. Views do NOT hit /{roster_id} bug
+        assert client.get("/api/v1/rosters/company-view?year=2026&month=12", headers=admin_hdr).status_code == 200
+        assert client.get(f"/api/v1/rosters/pod-view/{pod_id}?year=2026&month=12", headers=admin_hdr).status_code == 200
+        assert client.get(f"/api/v1/rosters/brand-view/{brand_id}?year=2026&month=12", headers=admin_hdr).status_code == 200
+        assert client.get(f"/api/v1/rosters/process-view/{proc_id}?year=2026&month=12", headers=admin_hdr).status_code == 200
+        assert client.get(f"/api/v1/rosters/employee-view/{emp_id}?year=2026&month=12", headers=admin_hdr).status_code == 200
+
+        # 10. Conflicts endpoint respects lowercase severity filtering
+        conf_list = client.get("/api/v1/conflicts?severity=critical", headers=admin_hdr)
+        assert conf_list.status_code == 200
+        assert conf_list.json()["total"] >= 1
+
+        # 11. Publish blocked by unresolved critical conflicts
+        pub_blocked = client.post(f"/api/v1/rosters/{roster_id}/publish", headers=admin_hdr)
+        assert pub_blocked.status_code == 409
+
+        # 12. Eligible backups & coverage matrix
+        backups = client.get(
+            f"/api/v1/rosters/{roster_id}/eligible-backups?date=2026-12-10&brand_id={brand_id}&process_id={proc_id}&exclude_employee_id={emp_id}",
+            headers=admin_hdr,
+        )
+        assert backups.status_code == 200
+        assert len(backups.json()) > 0
+
+        cov = client.get(f"/api/v1/rosters/{roster_id}/coverage", headers=admin_hdr)
+        assert cov.status_code == 200
+        statuses = {item["coverage_status"] for item in cov.json()["items"]}
+        assert "SATISFIED" in statuses
+        assert "UNSATISFIED" in statuses
+
+        # 13. Validate endpoint (body style)
+        val = client.post("/api/v1/rosters/validate", json={"roster_id": roster_id}, headers=admin_hdr)
+        assert val.status_code == 200
+        assert val.json()["required_slots"] > 0
+
+        # 14. Mark availability override triggers automatic revalidation
+        entry_date = roster["entries"][0]["date"]
+        av = client.post("/api/v1/availability", json={
+            "employee_id": emp_id,
+            "date": entry_date,
+            "is_available": False,
+            "reason": "Sick",
+        }, headers=admin_hdr)
+        assert av.status_code == 201
+        revalidated = client.get(f"/api/v1/rosters/{roster_id}", headers=admin_hdr).json()
+        assert any(c["conflict_type"] == "employee_unavailable" and c["date"] == entry_date for c in revalidated["conflicts"])
+
+        # 15. Dashboard stats reflect live DB
+        dash = client.get("/api/v1/dashboard/stats", headers=admin_hdr)
+        assert dash.status_code == 200
+        d = dash.json()
+        assert d["total_employees"] >= 32
+        assert d["assigned_employees"] >= 1
+        assert d["pending_leave_requests"] >= 1
+        assert d["unresolved_conflicts"] >= 1
+        assert d["total_brands"] >= 26
+    finally:
+        app.dependency_overrides.clear()
+        engine.dispose()

@@ -1,20 +1,64 @@
+<div class="toast-stack">
+  @for (t of (toast.toasts$ | async) ?? []; track t.id) {
+    <div class="toast toast-{{ t.type }}" (click)="toast.dismiss(t.id)">
+      <span>{{ t.text }}</span>
+      <strong>×</strong>
+    </div>
+  }
+</div>
+
 @if (isLogin) {
   <router-outlet />
 } @else {
-  <div class="shell">
-    <aside>
-      <div class="logo"><span>DS</span><strong>DataStraw</strong></div>
-      <nav>
-        <a routerLink="/dashboard" routerLinkActive="active">▦ Dashboard</a>
-        <a routerLink="/employees" routerLinkActive="active">♙ Employees</a>
-        <a routerLink="/rosters" routerLinkActive="active">▦ Roster</a>
-        <a href="http://127.0.0.1:8000/docs" target="_blank">◆ API docs</a>
+  <div class="shell" [class.nav-open]="sidebarOpen">
+    <div class="backdrop" (click)="closeNav()"></div>
+    <aside class="sidebar">
+      <div class="logo">
+        <span class="logo-mark">DS</span>
+        <div>
+          <strong>DataStraw</strong>
+          <small>Smart Roster</small>
+        </div>
+      </div>
+
+      <nav (click)="closeNav()">
+        <a routerLink="/dashboard" routerLinkActive="active">▦ <span>Dashboard</span></a>
+        <a routerLink="/rosters" routerLinkActive="active">◷ <span>Rosters</span></a>
+        <a routerLink="/availability" routerLinkActive="active">◫ <span>Availability &amp; Leave</span></a>
+
+        @if (auth.isLeadOrAbove) {
+          <div class="nav-group">Directory</div>
+          <a routerLink="/employees" routerLinkActive="active">♙ <span>Employees</span></a>
+          <a routerLink="/pods" routerLinkActive="active">◈ <span>Pods</span></a>
+          <a routerLink="/brands" routerLinkActive="active">◆ <span>Brands</span></a>
+          <a routerLink="/processes" routerLinkActive="active">⚙ <span>Processes</span></a>
+          <a routerLink="/assignments" routerLinkActive="active">⇄ <span>Assignments</span></a>
+          <div class="nav-group">Quality</div>
+          <a routerLink="/conflicts" routerLinkActive="active">⚠ <span>Conflicts</span></a>
+        }
+
+        <div class="nav-group">System</div>
+        <a [href]="docsUrl" target="_blank" rel="noopener">↗ <span>API Docs</span></a>
       </nav>
-      <button class="logout" (click)="logout()">↪ Sign out</button>
+
+      <button class="logout-btn" (click)="logout()">↪ <span>Sign out</span></button>
     </aside>
-    <main>
-      <header class="topbar"><span>Smart operations</span><div class="avatar">{{name[0]}}</div></header>
-      <router-outlet />
-    </main>
+
+    <div class="main-col">
+      <header class="topbar">
+        <button class="menu-btn" (click)="sidebarOpen = !sidebarOpen" aria-label="Toggle menu">☰</button>
+        <div class="topbar-title">Smart Roster Management System</div>
+        <div class="user-pill">
+          <div class="user-meta">
+            <strong>{{ auth.fullName }}</strong>
+            <small>{{ roleLabel }}</small>
+          </div>
+          <div class="avatar">{{ initials }}</div>
+        </div>
+      </header>
+      <main class="content">
+        <router-outlet />
+      </main>
+    </div>
   </div>
 }

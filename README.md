@@ -41,9 +41,9 @@ frontend/
     features/
 ```
 
-## Backend setup
+## Backend and PostgreSQL setup
 
-Python 3.11+ is required. The local default uses SQLite for a zero-setup demo; set PostgreSQL in production.
+Python 3.11+ and PostgreSQL 16+ are supported. SQLite remains available as a lightweight fallback for isolated tests; use PostgreSQL for the application environment.
 
 ```powershell
 cd C:\Users\Admin\OneDrive\Building-a-Smart-Roster-Management-System
@@ -52,12 +52,52 @@ py -3.13 -m venv .venv
 pip install -r backend\requirements.txt
 cd backend
 Copy-Item .env.example .env
-python -m uvicorn app.main:app --reload
+```
+
+Edit `backend\.env` and set `DATABASE_URL` to match your PostgreSQL username and password:
+
+```text
+DATABASE_URL=postgresql+psycopg://postgres:YOUR_PASSWORD@127.0.0.1:5432/datastraw
+```
+
+Create the `datastraw` database once (using pgAdmin or `psql`), then run the migration, seed demo data, and start the API:
+
+```powershell
+cd C:\Users\Admin\OneDrive\Building-a-Smart-Roster-Management-System\backend
+..\.venv\Scripts\python.exe -m alembic upgrade head
+..\.venv\Scripts\python.exe seed.py
+..\.venv\Scripts\python.exe -m uvicorn app.main:app --reload
 ```
 
 Backend: `http://127.0.0.1:8000`
 
 Swagger: `http://127.0.0.1:8000/docs`
+
+The checked-in `backend\.env.example` contains placeholders only. Keep real database passwords and JWT secrets in ignored `.env` files; URL-encode reserved characters in passwords before putting them in `DATABASE_URL`.
+
+In this workspace, the DataStraw PostgreSQL cluster uses port `5433` because `5432` is already occupied. Its persistent data directory is `%LOCALAPPDATA%\DataStraw\postgresql19`, and the active connection string is in the ignored `backend\.env`. After a Windows restart, start that cluster with:
+
+```powershell
+$pgCtl = "C:\Program Files\PostgreSQL\19\bin\pg_ctl.exe"
+$data = "$env:LOCALAPPDATA\DataStraw\postgresql19"
+& $pgCtl -D $data -l "$data\postgres.log" -o "-h 127.0.0.1 -p 5433" start
+```
+
+Stop it cleanly with `& $pgCtl -D $data -m fast stop`.
+
+### Optional Docker Compose environment
+
+If Docker Desktop is installed, the root Compose file runs both PostgreSQL and the API:
+
+```powershell
+cd C:\Users\Admin\OneDrive\Building-a-Smart-Roster-Management-System
+Copy-Item .env.example .env
+# Replace POSTGRES_PASSWORD and JWT_SECRET in .env with long random values.
+docker compose up --build -d
+docker compose logs -f api
+```
+
+Compose runs Alembic migrations before starting the API and waits for PostgreSQL health. It publishes the database on host port `5434` to avoid conflict with the local PostgreSQL instance; the API is available at `http://127.0.0.1:8000`.
 
 ## Frontend setup
 
@@ -78,13 +118,18 @@ cd C:\Users\Admin\OneDrive\Building-a-Smart-Roster-Management-System\backend
 
 ## Database migrations
 
-The application creates and seeds its schema automatically for local development. For managed deployments, configure `DATABASE_URL` to PostgreSQL and run:
-
 ```powershell
-alembic upgrade head
+cd C:\Users\Admin\OneDrive\Building-a-Smart-Roster-Management-System\backend
+..\.venv\Scripts\python.exe -m alembic upgrade head
 ```
 
-PostgreSQL example:
+In development, the API can create missing local tables and seed demo data at startup. Production runs migrations explicitly and does not auto-create tables or insert demo accounts. To seed a new database intentionally:
+
+```powershell
+..\.venv\Scripts\python.exe seed.py
+```
+
+PostgreSQL URL format:
 
 ```text
 postgresql+psycopg://USER:PASSWORD@HOST:5432/datastraw
@@ -109,7 +154,7 @@ Start command:
 python -m uvicorn app.main:app --host 0.0.0.0 --port $PORT
 ```
 
-Provision a managed PostgreSQL database and run migrations before starting traffic. Use HTTPS and a strong random JWT secret.
+Provision a managed PostgreSQL database and set `ENVIRONMENT=production`. Run migrations before starting traffic; seeding is explicit. Use HTTPS and a strong random JWT secret.
 
 ### Frontend
 
@@ -122,7 +167,7 @@ npm run build
 ## Assessment approach
 
 1. **Relationships:** Employees belong to pods and have many-to-many assignments to brands and processes. Normalised assignment rows carry dates, priority, allocation, and active state.
-2. **Roster generation:** The engine opens each operating process day, filters eligible assigned employees, and prioritises lowest workload while enforcing leave, weekly offs, public holidays, assignment dates, and maximum working days.
+2. **Roster generation:** The engine opens each process operating day, lets an explicit process calendar override the brand default, filters eligible assignments, honours approved leave and configured weekly offs, rejects shifts beyond an employee's daily-hours limit, and balances workload. Weekly-off preferences are treated as soft preferences and produce warnings when coverage requires using that day.
 3. **Single vs. multi-resource brands:** The same assignment table supports both. Minimum staffing comes from the process, so one or multiple eligible employees can satisfy coverage.
 4. **Dedicated employee unavailable:** Eligible backup assignments are evaluated; if no backup exists, the engine produces a feasible partial roster and visible staffing conflict.
 5. **Conflicts:** Mandatory gaps remain unresolved and critical; preference violations are distinguishable by status and severity. Publishing is blocked for unresolved critical conflicts.
