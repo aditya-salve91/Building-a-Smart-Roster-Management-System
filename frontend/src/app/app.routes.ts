@@ -9,6 +9,9 @@ import { AssignmentsComponent } from './features/assignments/assignments.compone
 import { AvailabilityComponent } from './features/availability/availability.component';
 import { RostersComponent } from './features/rosters/rosters.component';
 import { ConflictsComponent } from './features/conflicts/conflicts.component';
+import { PreferencesComponent } from './features/preferences/preferences.component';
+import { NotificationsComponent } from './features/notifications/notifications.component';
+import { WeeklyOffFairnessComponent } from './features/weekly-off-fairness/weekly-off-fairness.component';
 
 export const routes: Routes = [
   { path: 'login', component: LoginComponent },
@@ -43,6 +46,13 @@ export const routes: Routes = [
     canActivate: [roleGuard('admin', 'operations_manager', 'pod_lead')],
   },
   { path: 'availability', component: AvailabilityComponent, canActivate: [authGuard] },
+  { path: 'preferences', component: PreferencesComponent, canActivate: [authGuard] },
+  { path: 'notifications', component: NotificationsComponent, canActivate: [authGuard] },
+  {
+    path: 'weekly-off-fairness',
+    component: WeeklyOffFairnessComponent,
+    canActivate: [roleGuard('admin', 'operations_manager', 'pod_lead')],
+  },
   { path: 'rosters', component: RostersComponent, canActivate: [authGuard] },
   {
     path: 'conflicts',

@@ -33,6 +33,7 @@ class User(Base):
     __tablename__ = "users"
     id: Mapped[int] = mapped_column(primary_key=True)
     email: Mapped[str] = mapped_column(String(255), unique=True, index=True)
+    employee_id: Mapped[int | None] = mapped_column(ForeignKey("employees.id", use_alter=True), index=True)
     password_hash: Mapped[str] = mapped_column(String(255))
     role: Mapped[Role] = mapped_column(Enum(Role), default=Role.employee)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
@@ -142,6 +143,25 @@ class WeeklyOff(Base):
     weekday: Mapped[int]
 
 
+class EmployeePreference(Base):
+    __tablename__ = "employee_preferences"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    employee_id: Mapped[int] = mapped_column(ForeignKey("employees.id"), index=True)
+    preference_type: Mapped[str] = mapped_column(String(30))
+    start_date: Mapped[date_type] = mapped_column(Date)
+    end_date: Mapped[date_type] = mapped_column(Date)
+    weekday: Mapped[int | None] = mapped_column(Integer)
+    shift_start: Mapped[str | None] = mapped_column(String(5))
+    shift_end: Mapped[str | None] = mapped_column(String(5))
+    priority: Mapped[int] = mapped_column(Integer, default=1)
+    status: Mapped[str] = mapped_column(String(20), default="pending")
+    note: Mapped[str | None] = mapped_column(Text)
+    rejection_reason: Mapped[str | None] = mapped_column(Text)
+    reviewed_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    reviewed_at: Mapped[datetime | None] = mapped_column(DateTime)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+
+
 class LeaveRequest(Base):
     __tablename__ = "leave_requests"
     id: Mapped[int] = mapped_column(primary_key=True)
@@ -180,6 +200,7 @@ class Roster(Base):
     pod_id: Mapped[int | None] = mapped_column(ForeignKey("pods.id"))
     brand_id: Mapped[int | None] = mapped_column(ForeignKey("brands.id"))
     status: Mapped[RosterStatus] = mapped_column(Enum(RosterStatus), default=RosterStatus.draft)
+    approval_status: Mapped[str] = mapped_column(String(40), default="draft")
     generated_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
     published_at: Mapped[datetime | None] = mapped_column(DateTime)
 
@@ -236,6 +257,55 @@ class ApprovalRequest(Base):
     status: Mapped[str] = mapped_column(String(20), default="pending")
     reviewed_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
     reviewed_at: Mapped[datetime | None] = mapped_column(DateTime)
+
+
+class RosterApprovalHistory(Base):
+    __tablename__ = "roster_approval_history"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    roster_id: Mapped[int] = mapped_column(ForeignKey("rosters.id"), index=True)
+    stage: Mapped[str] = mapped_column(String(30))
+    action: Mapped[str] = mapped_column(String(30))
+    reviewer_id: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    pod_id: Mapped[int | None] = mapped_column(ForeignKey("pods.id"))
+    comments: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+
+
+class RosterAlternative(Base):
+    __tablename__ = "roster_alternatives"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    roster_id: Mapped[int] = mapped_column(ForeignKey("rosters.id"), index=True)
+    strategy: Mapped[str] = mapped_column(String(30))
+    status: Mapped[str] = mapped_column(String(20), default="available")
+    metrics_json: Mapped[str] = mapped_column(Text)
+    snapshot_json: Mapped[str] = mapped_column(Text)
+    created_by: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+
+
+class Notification(Base):
+    __tablename__ = "notifications"
+    __table_args__ = (UniqueConstraint("dedupe_key", name="uq_notification_dedupe_key"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    event_type: Mapped[str] = mapped_column(String(50))
+    message: Mapped[str] = mapped_column(Text)
+    metadata_json: Mapped[str] = mapped_column(Text, default="{}")
+    dedupe_key: Mapped[str | None] = mapped_column(String(255))
+    is_read: Mapped[bool] = mapped_column(Boolean, default=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+
+
+class ExportHistory(Base):
+    __tablename__ = "export_history"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    roster_id: Mapped[int] = mapped_column(ForeignKey("rosters.id"), index=True)
+    requested_by: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    export_format: Mapped[str] = mapped_column(String(30))
+    status: Mapped[str] = mapped_column(String(20), default="completed")
+    spreadsheet_url: Mapped[str | None] = mapped_column(Text)
+    error_message: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
 
 
 class AuditLog(Base):

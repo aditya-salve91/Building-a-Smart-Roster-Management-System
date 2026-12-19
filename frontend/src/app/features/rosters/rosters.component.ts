@@ -6,9 +6,10 @@ import { ApiService } from '../../core/services/api.service';
 import { AuthService } from '../../core/services/auth.service';
 import { ToastService } from '../../core/services/toast.service';
 import {
-  ApprovalRequestItem, BackupCandidate, Brand, CoverageItem, Employee,
-  Holiday, LeaveRequest, MONTHS, Pod, ProcessItem, RosterConflict,
-  RosterDetail, RosterEntry, RosterSummary, RosterVersion,
+  ApprovalRequestItem, BackupCandidate, Brand, ConflictExplanation,
+  CoverageItem, Employee, Holiday, LeaveRequest, MONTHS, Pod, ProcessItem,
+  RosterAlternative, RosterApprovalHistory, RosterConflict, RosterDetail,
+  RosterEntry, RosterSummary, RosterVersion,
 } from '../../core/models';
 
 type ViewMode = 'company' | 'pod' | 'brand' | 'process' | 'employee';
@@ -30,7 +31,27 @@ type SubTab = 'entries' | 'coverage' | 'conflicts' | 'calendar' | 'history';
           <button class="btn btn-secondary" (click)="validate()" [disabled]="validating">
             {{ validating ? 'Validating...' : '✓ Validate' }}
           </button>
-          @if (auth.isManager && roster.status === 'draft') {
+          @if (auth.isManager) {
+            <button class="btn btn-secondary" (click)="downloadRoster('csv')">Export CSV</button>
+            <button class="btn btn-secondary" (click)="downloadRoster('excel')">Export Excel</button>
+            <button class="btn btn-secondary" (click)="generateAlternatives()" [disabled]="generatingAlternatives">
+              {{ generatingAlternatives ? 'Comparing...' : 'Compare plans' }}
+            </button>
+          }
+          @if (auth.role === 'admin' && roster.approval_status !== 'published' && roster.approval_status !== 'pending_pod_approval' && roster.approval_status !== 'pending_manager_approval' && roster.approval_status !== 'approved') {
+            <button class="btn" (click)="submitForApproval()">Submit for approval</button>
+          }
+          @if (auth.role === 'pod_lead' && roster.approval_status === 'pending_pod_approval') {
+            <button class="btn btn-success" (click)="reviewAsPodLead('approve')">Approve pod</button>
+            <button class="btn btn-secondary" (click)="reviewAsPodLead('request_changes')">Request changes</button>
+            <button class="btn btn-danger" (click)="reviewAsPodLead('reject')">Reject</button>
+          }
+          @if (auth.isManager && roster.approval_status === 'pending_manager_approval') {
+            <button class="btn btn-success" (click)="reviewAsManager('approve')">Approve roster</button>
+            <button class="btn btn-secondary" (click)="reviewAsManager('request_changes')">Request changes</button>
+            <button class="btn btn-danger" (click)="reviewAsManager('reject')">Reject</button>
+          }
+          @if (auth.isManager && roster.approval_status === 'approved' && roster.status === 'draft') {
             <button class="btn btn-success" (click)="publish()" [disabled]="publishing">
               {{ publishing ? 'Publishing...' : 'Publish Roster' }}
             </button>
@@ -93,7 +114,7 @@ type SubTab = 'entries' | 'coverage' | 'conflicts' | 'calendar' | 'history';
               {{ roster.status }}
             </span>
           </strong>
-          <small>Roster #{{ roster.id }} · {{ roster.year }}-{{ roster.month < 10 ? '0' + roster.month : roster.month }}</small>
+          <small>Approval: {{ roster.approval_status || 'draft' }} · Roster #{{ roster.id }} · {{ roster.year }}-{{ roster.month < 10 ? '0' + roster.month : roster.month }}</small>
         </article>
         <article class="stat-card">
           <span>Scheduled Entries</span>
@@ -111,6 +132,38 @@ type SubTab = 'entries' | 'coverage' | 'conflicts' | 'calendar' | 'history';
           <small>{{ criticalCount }} critical</small>
         </article>
       </section>
+
+      @if (alternatives.length) {
+        <section class="card plan-comparison">
+          <div class="toolbar">
+            <div><h2>Alternative roster plans</h2><p class="subtitle">Hard-constraint violations mark a plan invalid and prevent selection.</p></div>
+            <button class="btn btn-ghost btn-sm" (click)="alternatives = []">Hide</button>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>Strategy</th><th>Coverage</th><th>Unfilled slots</th><th>Hard violations</th><th>Preference satisfaction</th><th>Fairness</th><th>Action</th></tr></thead>
+              <tbody>
+                @for (plan of alternatives; track plan.id) {
+                  @let metrics = parseMetrics(plan.metrics_json);
+                  <tr>
+                    <td><strong>{{ plan.strategy.replaceAll('_', ' ') }}</strong></td>
+                    <td>{{ metrics.coverage_percentage }}%</td>
+                    <td>{{ metrics.unfilled_slots }}</td>
+                    <td>{{ metrics.hard_constraint_violations }}</td>
+                    <td>{{ metrics.employee_preference_satisfaction }}%</td>
+                    <td>{{ metrics.weekly_off_fairness_score }}</td>
+                    <td>
+                      <button class="btn btn-sm" [disabled]="plan.status !== 'available'" (click)="selectAlternative(plan)">
+                        {{ plan.status === 'available' ? 'Select plan' : plan.status.replaceAll('_', ' ') }}
+                      </button>
+                    </td>
+                  </tr>
+                }
+              </tbody>
+            </table>
+          </div>
+        </section>
+      }
 
       @if (criticalCount > 0) {
         <div class="alert alert-danger">
@@ -293,7 +346,23 @@ type SubTab = 'entries' | 'coverage' | 'conflicts' | 'calendar' | 'history';
                   <td>{{ c.conflict_type.replaceAll('_', ' ') }}</td>
                   <td><strong>{{ c.brand_name || '—' }}</strong><small>{{ c.process_name || '' }}</small></td>
                   <td>{{ c.employee_name || 'Unassigned gap' }}</td>
-                  <td>{{ c.explanation }}<small style="color:var(--primary)">{{ c.suggested_resolution || '' }}</small></td>
+                  <td>
+                    {{ c.explanation }}<small style="color:var(--primary)">{{ c.suggested_resolution || '' }}</small>
+                    <button class="btn btn-ghost btn-sm" (click)="explainConflict(c)">Explain</button>
+                    @if (explanations[c.id]; as explanation) {
+                      <div class="explanation-box">
+                        <strong>Cause</strong><p>{{ explanation.cause }}</p>
+                        <strong>Impact</strong><p>{{ explanation.impact }}</p>
+                        <strong>Valid options</strong>
+                        <ul>
+                          @for (option of explanation.eligible_resolution_options; track $index) {
+                            <li>{{ option.employee_name || option.action }} — {{ option.reason }}</li>
+                          }
+                        </ul>
+                        <small>Rule-based explanation · no external AI service used</small>
+                      </div>
+                    }
+                  </td>
                   <td><span class="badge" [class.badge-success]="c.resolution_status === 'resolved'" [class.badge-danger]="c.resolution_status !== 'resolved'">{{ c.resolution_status }}</span></td>
                   <td>
                     @if (auth.isLeadOrAbove && c.resolution_status !== 'resolved') {
@@ -358,6 +427,15 @@ type SubTab = 'entries' | 'coverage' | 'conflicts' | 'calendar' | 'history';
               </div>
             } @empty { <p class="subtitle">No change requests submitted for this roster.</p> }
           </div>
+        </div>
+        <div class="card" style="margin-top:16px">
+          <h2 style="margin-bottom:12px">Roster Approval History</h2>
+          @for (item of approvalHistory; track item.id) {
+            <div class="hist-row">
+              <div><strong>{{ item.stage }} · {{ item.action }}</strong><small>{{ item.created_at | date:'medium' }} · Reviewer #{{ item.reviewer_id }}{{ item.pod_id ? ' · Pod #' + item.pod_id : '' }}</small></div>
+              @if (item.comments) { <span>{{ item.comments }}</span> }
+            </div>
+          } @empty { <p class="subtitle">No workflow approvals recorded yet.</p> }
         </div>
       }
     } @else {
@@ -450,6 +528,10 @@ type SubTab = 'entries' | 'coverage' | 'conflicts' | 'calendar' | 'history';
     .hist-row { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 10px 0; border-bottom: 1px solid #f1f5f9; }
     .hist-row:last-child { border-bottom: 0; }
     .hist-row small { display: block; color: var(--muted); font-size: 11px; word-break: break-word; }
+    .plan-comparison { margin: 14px 0; }
+    .explanation-box { margin-top: 8px; padding: 10px; border-radius: 9px; background: var(--surface-alt); font-size: 12px; }
+    .explanation-box p { margin: 3px 0 8px; }
+    .explanation-box ul { margin: 4px 0 8px; padding-left: 18px; }
     @media (max-width: 900px) { .calendar-grid { grid-template-columns: repeat(2, 1fr); } .two-col { grid-template-columns: 1fr; } }
   `],
 })
@@ -496,6 +578,10 @@ export class RostersComponent implements OnInit {
 
   versions: RosterVersion[] = [];
   approvals: ApprovalRequestItem[] = [];
+  approvalHistory: RosterApprovalHistory[] = [];
+  alternatives: RosterAlternative[] = [];
+  explanations: Record<number, ConflictExplanation> = {};
+  generatingAlternatives = false;
 
   calendarDays: Array<{ day: number; date: string; weekday: string; working: number; leaves: number; gaps: number; holiday: string | null }> = [];
 
@@ -701,6 +787,7 @@ export class RostersComponent implements OnInit {
     if (!this.roster) return;
     this.api.rosterVersions(this.roster.id).subscribe({ next: v => this.versions = v });
     this.api.approvalRequests(this.roster.id).subscribe({ next: a => this.approvals = a });
+    this.api.rosterApprovalHistory(this.roster.id).subscribe({ next: items => this.approvalHistory = items });
   }
 
   countSnapshot(json: string): number {
@@ -834,6 +921,126 @@ export class RostersComponent implements OnInit {
       next: () => {
         this.toast.warning('Change request rejected.');
         this.loadHistory();
+      },
+    });
+  }
+
+  submitForApproval(): void {
+    if (!this.roster) return;
+    this.api.submitRosterForApproval(this.roster.id).subscribe({
+      next: () => {
+        this.toast.success('Roster submitted for pod review.');
+        this.selectRoster(this.roster!.id);
+      },
+    });
+  }
+
+  reviewAsPodLead(action: 'approve' | 'reject' | 'request_changes'): void {
+    if (!this.roster) return;
+    const comments = action === 'approve' ? undefined : window.prompt('Add a review comment');
+    if (action !== 'approve' && !comments?.trim()) return;
+    this.api.reviewRosterAsPodLead(this.roster.id, action, comments || undefined).subscribe({
+      next: () => {
+        this.toast.success(action === 'approve' ? 'Pod approval recorded.' : 'Review feedback submitted.');
+        this.selectRoster(this.roster!.id);
+      },
+    });
+  }
+
+  reviewAsManager(action: 'approve' | 'reject' | 'request_changes'): void {
+    if (!this.roster) return;
+    const comments = action === 'approve' ? undefined : window.prompt('Add a review comment');
+    if (action !== 'approve' && !comments?.trim()) return;
+    this.api.reviewRosterAsManager(this.roster.id, action, comments || undefined).subscribe({
+      next: () => {
+        this.toast.success(action === 'approve' ? 'Manager approval recorded.' : 'Review feedback submitted.');
+        this.selectRoster(this.roster!.id);
+      },
+    });
+  }
+
+  generateAlternatives(): void {
+    if (!this.roster) return;
+    this.generatingAlternatives = true;
+    this.api.generateRosterAlternatives({
+      year: this.roster.year,
+      month: this.roster.month,
+      pod_id: this.roster.pod_id,
+      brand_id: this.roster.brand_id,
+    }).subscribe({
+      next: result => {
+        this.alternatives = result.alternatives;
+        this.generatingAlternatives = false;
+        this.toast.success('Three roster strategies generated and compared.');
+      },
+      error: () => this.generatingAlternatives = false,
+    });
+  }
+
+  parseMetrics(json: string): {
+    coverage_percentage: number;
+    unfilled_slots: number;
+    hard_constraint_violations: number;
+    employee_preference_satisfaction: number;
+    weekly_off_fairness_score: number;
+  } {
+    try {
+      return JSON.parse(json);
+    } catch {
+      return {
+        coverage_percentage: 0,
+        unfilled_slots: 0,
+        hard_constraint_violations: 0,
+        employee_preference_satisfaction: 0,
+        weekly_off_fairness_score: 0,
+      };
+    }
+  }
+
+  selectAlternative(plan: RosterAlternative): void {
+    this.api.selectRosterAlternative(plan.id).subscribe({
+      next: result => {
+        if (result.status === 'pending_approval') {
+          this.toast.success('Plan submitted as a published-roster change request.');
+          this.loadHistory();
+        } else {
+          this.toast.success('Plan selected. Validate and submit it for approval before publishing.');
+          if (result.roster) {
+            this.roster = result.roster;
+            this.viewEntries = result.roster.entries;
+          } else if (this.roster) {
+            this.selectRoster(this.roster.id);
+          }
+          this.alternatives = this.alternatives.map(item =>
+            item.id === plan.id ? { ...item, status: 'selected' } : item,
+          );
+        }
+      },
+    });
+  }
+
+  explainConflict(conflict: RosterConflict): void {
+    this.api.explainConflict(conflict.id).subscribe({
+      next: explanation => this.explanations = {
+        ...this.explanations,
+        [conflict.id]: explanation,
+      },
+    });
+  }
+
+  downloadRoster(format: 'csv' | 'excel'): void {
+    if (!this.roster) return;
+    const request = format === 'csv'
+      ? this.api.exportRosterCsv(this.roster.id)
+      : this.api.exportRosterExcel(this.roster.id);
+    request.subscribe({
+      next: blob => {
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = `roster-${this.roster!.year}-${String(this.roster!.month).padStart(2, '0')}.${format === 'csv' ? 'csv' : 'xlsx'}`;
+        link.click();
+        URL.revokeObjectURL(url);
       },
     });
   }

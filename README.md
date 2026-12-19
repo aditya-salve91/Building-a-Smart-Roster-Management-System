@@ -11,8 +11,15 @@ A production-style, database-backed workforce and monthly roster platform built 
 - 30-seed employees, 25 brands, 4 pods, and dynamic processes
 - Employee, pod, brand, process, assignment, leave, holiday, and conflict APIs
 - Deterministic monthly roster generation
-- Approved leave, weekly-off, holiday, workload, and staffing checks
-- Draft, validation, publishing, and conflict resolution workflows
+- Hard validation for staffing, assignment eligibility, approved leave/unavailability, weekly offs, operating calendars, holidays, and workload limits
+- Approved employee preferences used as soft scheduling priorities
+- Weekly-off fairness reporting with holiday, leave, weekend, and workload comparisons
+- Three comparable roster strategies with coverage, fairness, preference, and conflict metrics
+- Pod-lead then manager approval workflow before publication
+- Change-impact and eligible-backup proposals for approved leave, availability, weekly-off, comp-off, and assignment changes
+- Operating-rule changes automatically revalidate affected rosters and audit before/after coverage
+- Targeted in-app notifications, CSV/Excel exports, and deterministic conflict explanations
+- Draft, validation, publishing, versioning, and conflict-resolution workflows
 - Seeded challenging scenario: Brand A / Rahul / Customer Support plus backup coverage
 
 ## Demo accounts
@@ -174,10 +181,11 @@ npm run build
 5. **Conflicts:** Mandatory gaps remain unresolved and critical; preference violations are distinguishable by status and severity. Publishing is blocked for unresolved critical conflicts.
 6. **Automation vs. human control:** Deterministic allocation and revalidation are automated. Publishing, leave approval, manual edits, and replacement approval remain human-controlled.
 7. **Scaling:** Add database indexes, cache/read replicas, pagination, background roster jobs, and process-by-process workload partitioning; current deterministic allocation is bounded and auditable.
-8. **Next week improvements:** Full Angular CRUD screens for every module, approval-request UI, calendar matrix views, async job processing, Redis caching, and end-to-end Playwright tests.
 
 ## Known limitations
 
 - The local SQLite database is for development and assessment demonstration; production PostgreSQL is the target.
-- Core roster APIs are complete, while some Angular CRUD modules are represented through navigation/API-ready surfaces rather than every modal form.
-- Publishing requires no unresolved critical conflict; warning-level preference conflicts can be resolved separately.
+- The Angular app exposes preference, fairness, notification, roster comparison, approval-history, and export surfaces; a dedicated manager approval-request queue and complete CRUD forms for every configuration entity remain future UI work.
+- Google Sheets and email delivery are intentionally disabled; CSV and Excel exports and in-app notifications are available. Conflict explanations are deterministic and do not send employee data to an external AI service.
+- Operating-rule changes are recorded and revalidated, but do not automatically fill newly created coverage gaps; managers must review resulting conflicts and proposals.
+- Publishing requires completed pod/manager approval and no unresolved critical conflict; warning-level preference conflicts remain visible for review.

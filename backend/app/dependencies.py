@@ -33,6 +33,8 @@ def require_roles(*roles: str):
 
 
 def get_user_employee(db: Session, user: User) -> Employee | None:
+    if user.employee_id is not None:
+        return db.get(Employee, user.employee_id)
     return db.scalar(select(Employee).where(Employee.email == user.email))
 
 

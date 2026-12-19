@@ -104,6 +104,55 @@
 .menu-btn:hover { background: var(--surface-alt); }
 .topbar-title { color: var(--muted); font-size: 13px; font-weight: 600; }
 .user-pill { display: flex; align-items: center; gap: 10px; }
+.notification-area { position: relative; margin-left: auto; margin-right: 18px; }
+.notification-bell {
+  position: relative;
+  width: 38px;
+  height: 38px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: #fff;
+  color: var(--text);
+  cursor: pointer;
+  font-size: 17px;
+}
+.notification-bell:hover { background: var(--surface-alt); }
+.notification-bell span {
+  position: absolute;
+  top: -5px;
+  right: -7px;
+  min-width: 17px;
+  height: 17px;
+  padding: 0 4px;
+  display: grid;
+  place-items: center;
+  border-radius: 999px;
+  background: var(--danger);
+  color: #fff;
+  font-size: 9px;
+  font-weight: 800;
+}
+.notification-panel {
+  position: absolute;
+  top: 46px;
+  right: -12px;
+  width: min(360px, calc(100vw - 28px));
+  padding: 10px;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: #fff;
+  box-shadow: 0 16px 40px rgba(17, 24, 28, .14);
+  z-index: 80;
+}
+.notification-panel-head { display: flex; justify-content: space-between; align-items: center; padding: 6px 8px 10px; border-bottom: 1px solid var(--border); }
+.notification-panel-head button { border: 0; background: transparent; color: var(--primary-hover); font-size: 11px; font-weight: 700; cursor: pointer; }
+.notification-item { display: block; width: 100%; padding: 10px 8px; border: 0; border-radius: 8px; background: #fff; text-align: left; cursor: pointer; }
+.notification-item:hover, .notification-item.unread { background: var(--surface-alt); }
+.notification-item strong, .notification-item small { display: block; }
+.notification-item strong { font-size: 12px; }
+.notification-item small { margin-top: 4px; color: var(--muted); font-size: 10px; }
+.notification-empty { padding: 12px 8px; color: var(--muted); font-size: 12px; }
+.notification-history-link { display: block; padding: 10px 8px 4px; border-top: 1px solid var(--border); color: var(--primary-hover); font-size: 12px; font-weight: 700; text-decoration: none; }
 .user-meta { text-align: right; line-height: 1.2; }
 .user-meta strong { display: block; font-size: 13px; }
 .user-meta small { display: block; font-size: 11px; color: var(--muted); }

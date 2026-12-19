@@ -6,9 +6,13 @@ from sqlalchemy.orm import Session
 
 from app.models.core import (
     Brand, BrandOperatingRule, CompOff, Employee, EmployeeAssignment,
-    EmployeeAvailability, LeaveRequest, LeaveStatus, Process,
+    EmployeeAvailability, EmployeePreference, LeaveRequest, LeaveStatus, Process,
     ProcessOperatingRule, PublicHoliday, Roster, RosterEntry, RosterStatus,
     WeeklyOff,
+)
+from app.services.preference_service import (
+    approved_preferences_by_employee,
+    scheduling_preference_score,
 )
 
 
@@ -71,6 +75,16 @@ def employee_availability_reason(db: Session, employee: Employee, work_date: dat
     if override and not override.is_available:
         return False, "unavailable"
 
+    approved_preference_unavailability = db.scalar(select(EmployeePreference.id).where(
+        EmployeePreference.employee_id == employee.id,
+        EmployeePreference.preference_type == "unavailable",
+        EmployeePreference.status == "approved",
+        EmployeePreference.start_date <= work_date,
+        EmployeePreference.end_date >= work_date,
+    ))
+    if approved_preference_unavailability:
+        return False, "approved_unavailability"
+
     weekly_off = db.scalar(select(WeeklyOff).where(
         WeeklyOff.employee_id == employee.id,
         WeeklyOff.year == work_date.year,
@@ -113,16 +127,38 @@ def _shift_end(required_hours: float) -> str:
     return f"{end_minutes // 60:02d}:{end_minutes % 60:02d}"
 
 
-def generate_roster(db: Session, year: int, month: int, pod_id: int | None = None, brand_id: int | None = None) -> Roster:
-    roster = Roster(year=year, month=month, pod_id=pod_id, brand_id=brand_id, status=RosterStatus.draft)
-    db.add(roster)
-    db.flush()
+def generate_roster(
+    db: Session,
+    year: int,
+    month: int,
+    pod_id: int | None = None,
+    brand_id: int | None = None,
+    strategy: str = "maximum_coverage",
+    commit: bool = True,
+    existing_roster: Roster | None = None,
+) -> Roster:
+    if strategy not in {"maximum_coverage", "fair_distribution", "employee_preference"}:
+        raise ValueError(f"Unknown roster generation strategy: {strategy}")
+    roster = existing_roster or Roster(
+        year=year,
+        month=month,
+        pod_id=pod_id,
+        brand_id=brand_id,
+        status=RosterStatus.draft,
+    )
+    if existing_roster is None:
+        db.add(roster)
+        db.flush()
 
+    period_start = date(year, month, 1)
+    period_end = date(year, month, calendar.monthrange(year, month)[1])
+    preferences = approved_preferences_by_employee(db, period_start, period_end)
     brand_query = select(Brand).where(Brand.status == "active").order_by(Brand.name)
     if brand_id:
         brand_query = brand_query.where(Brand.id == brand_id)
     brands = list(db.scalars(brand_query))
     workload: dict[int, int] = defaultdict(int)
+    weekend_workload: dict[int, int] = defaultdict(int)
     daily_assigned: dict[tuple[date, int], int] = defaultdict(int)
 
     for day in range(1, calendar.monthrange(year, month)[1] + 1):
@@ -164,13 +200,42 @@ def generate_roster(db: Session, year: int, month: int, pod_id: int | None = Non
                     seen.add(employee.id)
                     eligible.append((assignment.priority, employee))
 
-                eligible.sort(key=lambda item: (
-                    item[1].weekly_off_preference == work_date.weekday(),
-                    daily_assigned[(work_date, item[1].id)],
-                    workload[item[1].id],
-                    item[0],
-                    item[1].id,
-                ))
+                def candidate_order(item: tuple[int, Employee]) -> tuple:
+                    priority, employee = item
+                    preference_score = scheduling_preference_score(
+                        preferences.get(employee.id, []),
+                        work_date,
+                        "09:00",
+                        _shift_end(float(process.required_hours)),
+                    )
+                    is_preferred_off = employee.weekly_off_preference == work_date.weekday()
+                    if strategy == "fair_distribution":
+                        return (
+                            workload[employee.id] / max(1, employee.max_working_days),
+                            weekend_workload[employee.id],
+                            daily_assigned[(work_date, employee.id)],
+                            priority,
+                            employee.id,
+                        )
+                    if strategy == "employee_preference":
+                        return (
+                            -preference_score,
+                            is_preferred_off,
+                            daily_assigned[(work_date, employee.id)],
+                            workload[employee.id],
+                            priority,
+                            employee.id,
+                        )
+                    return (
+                        -preference_score,
+                        is_preferred_off,
+                        daily_assigned[(work_date, employee.id)],
+                        workload[employee.id],
+                        priority,
+                        employee.id,
+                    )
+
+                eligible.sort(key=candidate_order)
                 required = process.minimum_staffing
                 chosen = [emp for _, emp in eligible if daily_assigned[(work_date, emp.id)] == 0][:required]
                 for employee in chosen:
@@ -185,8 +250,13 @@ def generate_roster(db: Session, year: int, month: int, pod_id: int | None = Non
                         status="WORKING",
                     ))
                     workload[employee.id] += 1
+                    if work_date.weekday() >= 5:
+                        weekend_workload[employee.id] += 1
                     daily_assigned[(work_date, employee.id)] += 1
 
-    db.commit()
+    if commit:
+        db.commit()
+    else:
+        db.flush()
     db.refresh(roster)
     return roster

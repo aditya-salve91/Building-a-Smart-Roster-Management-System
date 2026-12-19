@@ -3,6 +3,7 @@ import { HttpClient, HttpParams } from '@angular/common/http';
 import { Observable, timeout } from 'rxjs';
 import { environment } from '../../../environments/environment';
 import {
+  ChangeImpact,
   ApprovalRequestItem,
   AnalyticsDashboard,
   AnalyticsFilters,
@@ -14,9 +15,11 @@ import {
   BrandRule,
   CompOffItem,
   CoverageItem,
+  ConflictExplanation,
   DashboardStats,
   Employee,
   EmployeeAssignment,
+  EmployeePreference,
   Holiday,
   LeaveRequest,
   PaginatedResponse,
@@ -25,14 +28,18 @@ import {
   ProcessItem,
   ProcessRule,
   ProcessStat,
+  NotificationItem,
   RecentActivity,
   RosterConflict,
   RosterDetail,
   RosterEntry,
+  RosterAlternative,
+  RosterApprovalHistory,
   RosterSummary,
   RosterVersion,
   UserProfile,
   ValidateResult,
+  WeeklyOffFairnessReport,
   WeeklyOffItem,
 } from '../models';
 
@@ -307,6 +314,58 @@ export class ApiService {
     return this.delete<void>(`/weekly-offs/${id}`);
   }
 
+  weeklyOffFairness(year: number, month: number, podId?: number | null): Observable<WeeklyOffFairnessReport> {
+    let params = new HttpParams().set('year', String(year)).set('month', String(month));
+    if (podId != null) params = params.set('pod_id', String(podId));
+    return this.get<WeeklyOffFairnessReport>('/weekly-offs/fairness-report', params);
+  }
+
+  preferences(filters: { employee_id?: number | null; status?: string } = {}): Observable<EmployeePreference[]> {
+    let params = new HttpParams();
+    if (filters.employee_id != null) params = params.set('employee_id', String(filters.employee_id));
+    if (filters.status) params = params.set('status', filters.status);
+    return this.get<EmployeePreference[]>('/preferences', params);
+  }
+
+  createPreference(payload: Partial<EmployeePreference>): Observable<EmployeePreference> {
+    return this.post<EmployeePreference>('/preferences', payload);
+  }
+
+  updatePreference(id: number, payload: Partial<EmployeePreference>): Observable<EmployeePreference> {
+    return this.put<EmployeePreference>(`/preferences/${id}`, payload);
+  }
+
+  approvePreference(id: number): Observable<EmployeePreference> {
+    return this.post<EmployeePreference>(`/preferences/${id}/approve`, {});
+  }
+
+  rejectPreference(id: number, rejection_reason: string): Observable<EmployeePreference> {
+    return this.post<EmployeePreference>(`/preferences/${id}/reject`, { rejection_reason });
+  }
+
+  deletePreference(id: number): Observable<void> {
+    return this.delete<void>(`/preferences/${id}`);
+  }
+
+  notifications(unreadOnly = false, limit = 50): Observable<NotificationItem[]> {
+    const params = new HttpParams()
+      .set('unread_only', String(unreadOnly))
+      .set('limit', String(limit));
+    return this.get<NotificationItem[]>('/notifications', params);
+  }
+
+  unreadNotificationCount(): Observable<{ unread_count: number }> {
+    return this.get<{ unread_count: number }>('/notifications/unread-count');
+  }
+
+  markNotificationRead(id: number): Observable<NotificationItem> {
+    return this.put<NotificationItem>(`/notifications/${id}/read`, {});
+  }
+
+  markAllNotificationsRead(): Observable<{ updated: number }> {
+    return this.put<{ updated: number }>('/notifications/read-all', {});
+  }
+
   // ── Rosters ───────────────────────────────────────────────────────────────
   listRosters(year?: number, month?: number): Observable<RosterSummary[]> {
     let params = new HttpParams();
@@ -329,6 +388,68 @@ export class ApiService {
 
   publishRoster(rosterId: number): Observable<RosterSummary> {
     return this.post<RosterSummary>(`/rosters/${rosterId}/publish`, {});
+  }
+
+  submitRosterForApproval(rosterId: number): Observable<RosterSummary> {
+    return this.post<RosterSummary>(`/rosters/${rosterId}/submit-approval`, {});
+  }
+
+  reviewRosterAsPodLead(
+    rosterId: number,
+    action: 'approve' | 'reject' | 'request_changes',
+    comments?: string,
+  ): Observable<RosterSummary> {
+    return this.post<RosterSummary>(`/rosters/${rosterId}/pod-approve`, { action, comments });
+  }
+
+  reviewRosterAsManager(
+    rosterId: number,
+    action: 'approve' | 'reject' | 'request_changes',
+    comments?: string,
+  ): Observable<RosterSummary> {
+    return this.post<RosterSummary>(`/rosters/${rosterId}/manager-approve`, { action, comments });
+  }
+
+  rosterApprovalHistory(rosterId: number): Observable<RosterApprovalHistory[]> {
+    return this.get<RosterApprovalHistory[]>(`/rosters/${rosterId}/approval-history`);
+  }
+
+  generateRosterAlternatives(payload: { year: number; month: number; pod_id: number | null; brand_id: number | null }): Observable<{ roster_id: number; alternatives: RosterAlternative[] }> {
+    return this.post('/rosters/generate-alternatives', payload);
+  }
+
+  selectRosterAlternative(id: number): Observable<{ status: string; approval_request_id?: number; roster?: RosterDetail }> {
+    return this.post(`/rosters/alternatives/${id}/select`, {});
+  }
+
+  changeImpact(
+    rosterId: number,
+    employeeId: number,
+    startDate: string,
+    endDate: string,
+  ): Observable<ChangeImpact> {
+    const params = new HttpParams()
+      .set('roster_id', String(rosterId))
+      .set('employee_id', String(employeeId))
+      .set('start_date', startDate)
+      .set('end_date', endDate);
+    return this.get<ChangeImpact>('/rosters/change-impact', params);
+  }
+
+  regenerateAffected(payload: { roster_id: number; employee_id: number; start_date: string; end_date: string }): Observable<ChangeImpact & { approval_request_id: number }> {
+    return this.post('/rosters/regenerate-affected', payload);
+  }
+
+  explainConflict(id: number): Observable<ConflictExplanation> {
+    return this.post<ConflictExplanation>(`/conflicts/${id}/explain`, {});
+  }
+
+  exportRosterCsv(rosterId: number): Observable<Blob> {
+    return this.http.get(`${this.baseUrl}/rosters/${rosterId}/export/csv`, { responseType: 'blob' }).pipe(timeout(this.reqTimeout));
+  }
+
+  exportRosterExcel(rosterId: number): Observable<Blob> {
+    return this.http.get(`${this.baseUrl}/rosters/${rosterId}/export/excel`, { responseType: 'blob' }).pipe(timeout(this.reqTimeout));
   }
 
   addRosterEntry(rosterId: number, payload: Partial<RosterEntry>): Observable<RosterEntry> {

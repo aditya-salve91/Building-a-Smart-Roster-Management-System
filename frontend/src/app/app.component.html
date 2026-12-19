@@ -25,9 +25,12 @@
         <a routerLink="/dashboard" routerLinkActive="active">▦ <span>Dashboard</span></a>
         <a routerLink="/rosters" routerLinkActive="active">◷ <span>Rosters</span></a>
         <a routerLink="/availability" routerLinkActive="active">◫ <span>Availability &amp; Leave</span></a>
+        <a routerLink="/preferences" routerLinkActive="active">♡ <span>Preferences</span></a>
+        <a routerLink="/notifications" routerLinkActive="active">♧ <span>Notifications</span></a>
 
         @if (auth.isLeadOrAbove) {
           <div class="nav-group">Directory</div>
+          <a routerLink="/weekly-off-fairness" routerLinkActive="active">◴ <span>Weekly-Off Fairness</span></a>
           <a routerLink="/employees" routerLinkActive="active">♙ <span>Employees</span></a>
           <a routerLink="/pods" routerLinkActive="active">◈ <span>Pods</span></a>
           <a routerLink="/brands" routerLinkActive="active">◆ <span>Brands</span></a>
@@ -46,6 +49,31 @@
       <header class="topbar">
         <button class="menu-btn" (click)="sidebarOpen = !sidebarOpen" aria-label="Toggle menu">☰</button>
         <div class="topbar-title">Smart Roster Management System</div>
+        @if (auth.isAuthenticated) {
+          <div class="notification-area">
+            <button class="notification-bell" (click)="toggleNotifications()" aria-label="Open notifications">
+              ♧
+              @if (unreadNotifications > 0) { <span>{{ unreadNotifications > 99 ? '99+' : unreadNotifications }}</span> }
+            </button>
+            @if (notificationPanelOpen) {
+              <div class="notification-panel">
+                <div class="notification-panel-head">
+                  <strong>Notifications</strong>
+                  @if (unreadNotifications > 0) { <button (click)="markAllNotificationsRead()">Mark all read</button> }
+                </div>
+                @for (item of recentNotifications; track item.id) {
+                  <button class="notification-item" [class.unread]="!item.is_read" (click)="markNotificationRead(item)">
+                    <strong>{{ item.message }}</strong>
+                    <small>{{ item.created_at | date:'short' }}</small>
+                  </button>
+                } @empty {
+                  <p class="notification-empty">No notifications yet.</p>
+                }
+                <a class="notification-history-link" routerLink="/notifications" (click)="notificationPanelOpen = false">View notification history</a>
+              </div>
+            }
+          </div>
+        }
         <div class="user-pill">
           <div class="user-meta">
             <strong>{{ auth.fullName }}</strong>

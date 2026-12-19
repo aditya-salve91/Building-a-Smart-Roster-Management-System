@@ -5,13 +5,14 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.models.core import (
-    Brand, CompOff, Employee, EmployeeAssignment, EmployeeAvailability,
+    Brand, CompOff, Employee, EmployeeAssignment, EmployeeAvailability, EmployeePreference,
     LeaveRequest, LeaveStatus, Process, Roster, RosterConflict, RosterEntry,
     WeeklyOff,
 )
 from app.services.roster_generator import (
     employee_availability_reason, is_public_holiday, process_operates,
 )
+from app.services.backup_recommendation_service import recommend_backup_employees
 
 
 def find_eligible_backups(
@@ -22,66 +23,9 @@ def find_eligible_backups(
     exclude_employee_id: int | None = None,
     roster_id: int | None = None,
 ) -> list[dict]:
-    """Return active, available employees ordered by priority (assigned backups first, then same-pod/skilled)."""
-    process = db.get(Process, process_id)
-    brand = db.get(Brand, brand_id)
-    holiday_prohibited = False
-    if brand and process:
-        _, holiday_prohibited = process_operates(db, brand, process, work_date)
-
-    # Assigned employees for this brand/process
-    assignments = list(db.scalars(select(EmployeeAssignment).where(
-        EmployeeAssignment.brand_id == brand_id,
-        EmployeeAssignment.process_id == process_id,
-        EmployeeAssignment.is_active == True,
-        EmployeeAssignment.start_date <= work_date,
-        (EmployeeAssignment.end_date.is_(None)) | (EmployeeAssignment.end_date >= work_date),
-    ).order_by(EmployeeAssignment.priority, EmployeeAssignment.employee_id)))
-    assigned_ids = {a.employee_id for a in assignments}
-
-    busy_ids: set[int] = set()
-    monthly_workdays: dict[int, set[date]] = defaultdict(set)
-    if roster_id:
-        for entry in db.scalars(select(RosterEntry).where(RosterEntry.roster_id == roster_id)):
-            monthly_workdays[entry.employee_id].add(entry.date)
-            if entry.date == work_date:
-                busy_ids.add(entry.employee_id)
-
-    employees = list(db.scalars(select(Employee).where(Employee.employment_status == "active").order_by(Employee.full_name)))
-    candidates: list[dict] = []
-    for emp in employees:
-        if exclude_employee_id and emp.id == exclude_employee_id:
-            continue
-        if emp.id in busy_ids:
-            continue
-        available, reason = employee_availability_reason(db, emp, work_date, holiday_prohibited=holiday_prohibited)
-        if not available:
-            continue
-        if len(monthly_workdays[emp.id]) >= emp.max_working_days:
-            continue
-        if process and float(process.required_hours) > float(emp.max_daily_hours):
-            continue
-        is_assigned = emp.id in assigned_ids
-        skill_match = False
-        if process and emp.skills:
-            skill_match = process.name.lower() in emp.skills.lower() or (
-                process.name == "Abandoned Cart" and "acc" in emp.skills.lower()
-            )
-        candidates.append({
-            "employee_id": emp.id,
-            "employee_code": emp.employee_code,
-            "full_name": emp.full_name,
-            "designation": emp.designation,
-            "pod_id": emp.pod_id,
-            "is_assigned_backup": is_assigned,
-            "skill_match": skill_match,
-            "current_month_days": len(monthly_workdays[emp.id]),
-            "max_working_days": emp.max_working_days,
-            "match_reason": "Assigned backup" if is_assigned else ("Skill match" if skill_match else "Cross-pod available"),
-        })
-
-    candidates.sort(key=lambda c: (not c["is_assigned_backup"], not c["skill_match"], c["current_month_days"], c["full_name"]))
-    return candidates[:25]
+    return recommend_backup_employees(
+        db, work_date, brand_id, process_id, exclude_employee_id, roster_id
+    )
 
 
 def compute_coverage_matrix(db: Session, roster_id: int) -> list[dict]:
@@ -128,7 +72,7 @@ def compute_coverage_matrix(db: Session, roster_id: int) -> list[dict]:
     return matrix
 
 
-def validate_roster(db: Session, roster_id: int) -> dict:
+def validate_roster(db: Session, roster_id: int, commit: bool = True) -> dict:
     roster = db.get(Roster, roster_id)
     if not roster:
         return {
@@ -139,7 +83,21 @@ def validate_roster(db: Session, roster_id: int) -> dict:
             "conflicts": [],
         }
 
-    db.query(RosterConflict).filter(RosterConflict.roster_id == roster_id).delete(synchronize_session=False)
+    previous_statuses = {
+        (
+            conflict.date,
+            conflict.employee_id,
+            conflict.brand_id,
+            conflict.process_id,
+            conflict.conflict_type,
+        ): conflict.resolution_status
+        for conflict in db.scalars(select(RosterConflict).where(
+            RosterConflict.roster_id == roster_id
+        ))
+    }
+    db.query(RosterConflict).filter(
+        RosterConflict.roster_id == roster_id
+    ).delete(synchronize_session="fetch")
 
     entries = list(db.scalars(select(RosterEntry).where(RosterEntry.roster_id == roster_id)))
     per_day_employee: dict[tuple, list[RosterEntry]] = defaultdict(list)
@@ -178,9 +136,65 @@ def validate_roster(db: Session, roster_id: int) -> dict:
             continue
         brand = db.get(Brand, entry.brand_id)
         process = db.get(Process, entry.process_id)
+        process_name = process.name if process else f"process #{entry.process_id}"
+        operates = True
         holiday_prohibited = False
         if brand and process:
-            _, holiday_prohibited = process_operates(db, brand, process, entry.date)
+            operates, holiday_prohibited = process_operates(db, brand, process, entry.date)
+
+        if (
+            brand
+            and process
+            and not operates
+            and is_public_holiday(db, entry.date) is None
+        ):
+            conflicts.append(RosterConflict(
+                roster_id=roster_id,
+                date=entry.date,
+                employee_id=employee.id,
+                brand_id=entry.brand_id,
+                process_id=entry.process_id,
+                conflict_type="scheduled_outside_operating_calendar",
+                severity="critical",
+                required_staffing=0,
+                available_staffing=0,
+                actual_staffing=1,
+                explanation=(
+                    f"{employee.full_name} is assigned to {process.name} on "
+                    f"{entry.date}, when {brand.name} does not operate this process."
+                ),
+                suggested_resolution="Remove the shift or restore the applicable operating day.",
+                resolution_status="unresolved",
+            ))
+
+        if not db.scalar(select(EmployeeAssignment.id).where(
+            EmployeeAssignment.employee_id == employee.id,
+            EmployeeAssignment.brand_id == entry.brand_id,
+            EmployeeAssignment.process_id == entry.process_id,
+            EmployeeAssignment.is_active.is_(True),
+            EmployeeAssignment.start_date <= entry.date,
+            (EmployeeAssignment.end_date.is_(None))
+            | (EmployeeAssignment.end_date >= entry.date),
+        ).limit(1)):
+            conflicts.append(RosterConflict(
+                roster_id=roster_id,
+                date=entry.date,
+                employee_id=employee.id,
+                brand_id=entry.brand_id,
+                process_id=entry.process_id,
+                conflict_type="employee_not_assigned_to_process",
+                severity="critical",
+                required_staffing=1,
+                available_staffing=0,
+                actual_staffing=1,
+                explanation=(
+                    f"{employee.full_name} is scheduled for "
+                    f"{process_name} on {entry.date} without an active "
+                    "brand/process assignment."
+                ),
+                suggested_resolution="Assign the employee to this process or replace the shift.",
+                resolution_status="unresolved",
+            ))
 
         override = db.scalar(select(EmployeeAvailability).where(
             EmployeeAvailability.employee_id == employee.id,
@@ -193,6 +207,24 @@ def validate_roster(db: Session, roster_id: int) -> dict:
                 conflict_type="employee_unavailable", severity="critical",
                 required_staffing=1, available_staffing=0, actual_staffing=1,
                 explanation=f"{employee.full_name} is marked unavailable on {entry.date}: {override.reason or 'No reason provided'}.",
+                suggested_resolution="Replace this employee with an eligible backup.",
+                resolution_status="unresolved",
+            ))
+
+        approved_unavailability = db.scalar(select(EmployeePreference.id).where(
+            EmployeePreference.employee_id == employee.id,
+            EmployeePreference.preference_type == "unavailable",
+            EmployeePreference.status == "approved",
+            EmployeePreference.start_date <= entry.date,
+            EmployeePreference.end_date >= entry.date,
+        ))
+        if approved_unavailability:
+            conflicts.append(RosterConflict(
+                roster_id=roster_id, date=entry.date, employee_id=employee.id,
+                brand_id=entry.brand_id, process_id=entry.process_id,
+                conflict_type="employee_unavailable", severity="critical",
+                required_staffing=1, available_staffing=0, actual_staffing=1,
+                explanation=f"{employee.full_name} has an approved unavailability preference on {entry.date}.",
                 suggested_resolution="Replace this employee with an eligible backup.",
                 resolution_status="unresolved",
             ))
@@ -316,7 +348,7 @@ def validate_roster(db: Session, roster_id: int) -> dict:
                     }
                     busy_elsewhere = {
                         employee_id
-                        for (assigned_date, employee_id), assigned_entries in per_day_employee.items()
+                        for assigned_date, employee_id in per_day_employee
                         if assigned_date == work_date and employee_id not in scheduled_in_slot
                     }
                     for a in assignments:
@@ -355,8 +387,20 @@ def validate_roster(db: Session, roster_id: int) -> dict:
                     ))
 
     for conflict in conflicts:
+        key = (
+            conflict.date,
+            conflict.employee_id,
+            conflict.brand_id,
+            conflict.process_id,
+            conflict.conflict_type,
+        )
+        if key in previous_statuses:
+            conflict.resolution_status = previous_statuses[key]
         db.add(conflict)
-    db.commit()
+    if commit:
+        db.commit()
+    else:
+        db.flush()
     coverage_percentage = round((satisfied_slots / required_slots * 100) if required_slots else 100.0, 2)
     return {
         "coverage_percentage": coverage_percentage,

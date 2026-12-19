@@ -260,3 +260,207 @@ def test_analytics_dashboard_returns_scoped_database_counts():
     finally:
         app.dependency_overrides.clear()
         engine.dispose()
+
+
+def test_pod_lead_leave_access_is_limited_to_their_pod():
+    client, engine = _make_client()
+    try:
+        admin_headers = _login(client, "admin@datastraw.com", "admin")
+        pod_lead_headers = _login(client, "podlead@datastraw.com", "lead")
+        employees = client.get(
+            "/api/v1/employees?page_size=200",
+            headers=admin_headers,
+        ).json()["items"]
+        pod_lead = next(employee for employee in employees if employee["email"] == "lead1@datastraw.com")
+        own_pod_employee = next(
+            employee for employee in employees
+            if employee["pod_id"] == pod_lead["pod_id"] and employee["id"] != pod_lead["id"]
+        )
+        other_pod_employee = next(
+            employee for employee in employees
+            if employee["pod_id"] != pod_lead["pod_id"]
+        )
+
+        def create_leave(employee_id: int) -> int:
+            response = client.post(
+                "/api/v1/leaves",
+                json={
+                    "employee_id": employee_id,
+                    "leave_type": "planned",
+                    "start_date": "2027-03-10",
+                    "end_date": "2027-03-10",
+                    "reason": "Pod-scope authorization test",
+                },
+                headers=admin_headers,
+            )
+            assert response.status_code == 201, response.text
+            return response.json()["id"]
+
+        foreign_leave_id = create_leave(other_pod_employee["id"])
+        own_leave_id = create_leave(own_pod_employee["id"])
+
+        visible_leaves = client.get("/api/v1/leaves", headers=pod_lead_headers)
+        assert visible_leaves.status_code == 200
+        assert foreign_leave_id not in {leave["id"] for leave in visible_leaves.json()}
+        assert own_leave_id in {leave["id"] for leave in visible_leaves.json()}
+
+        foreign_approval = client.post(
+            f"/api/v1/leaves/{foreign_leave_id}/approve",
+            headers=pod_lead_headers,
+        )
+        own_approval = client.post(
+            f"/api/v1/leaves/{own_leave_id}/approve",
+            headers=pod_lead_headers,
+        )
+        assert foreign_approval.status_code == 403
+        assert own_approval.status_code == 200, own_approval.text
+    finally:
+        app.dependency_overrides.clear()
+        engine.dispose()
+
+
+def test_roster_requires_pod_and_manager_approval_before_publishing():
+    client, engine = _make_client()
+    try:
+        admin_headers = _login(client, "admin@datastraw.com", "admin")
+        manager_headers = _login(client, "manager@datastraw.com", "manager")
+        pod_lead_headers = _login(client, "podlead@datastraw.com", "lead")
+        register = client.post(
+            "/api/v1/auth/register",
+            json={
+                "email": "lead2@datastraw.com",
+                "password": "lead-two",
+                "role": "pod_lead",
+            },
+            headers=admin_headers,
+        )
+        assert register.status_code == 201, register.text
+        other_pod_lead_headers = _login(client, "lead2@datastraw.com", "lead-two")
+
+        brand = client.post(
+            "/api/v1/brands",
+            json={"name": "Approval Workflow Brand", "description": "Workflow test"},
+            headers=admin_headers,
+        )
+        assert brand.status_code == 201, brand.text
+        brand_id = brand.json()["id"]
+        rule = client.put(
+            f"/api/v1/brands/{brand_id}/rules",
+            json={"operating_mode": "365", "default_minimum_staffing": 1},
+            headers=admin_headers,
+        )
+        assert rule.status_code == 200, rule.text
+
+        employee = client.post(
+            "/api/v1/employees",
+            json={
+                "employee_code": "APPROVAL-EMP",
+                "full_name": "Approval Workflow Employee",
+                "email": "approval-employee@datastraw.com",
+                "phone": "1234567890",
+                "pod_id": 1,
+                "joining_date": "2025-01-01",
+                "designation": "Operations Executive",
+                "weekly_off_preference": 6,
+                "max_working_days": 31,
+                "max_daily_hours": 8,
+                "skills": "Customer Support",
+            },
+            headers=admin_headers,
+        )
+        assert employee.status_code == 201, employee.text
+        employee_id = employee.json()["id"]
+        process = client.post(
+            "/api/v1/processes",
+            json={
+                "name": "Customer Support",
+                "brand_id": brand_id,
+                "minimum_staffing": 1,
+                "required_hours": 8,
+                "priority": 1,
+            },
+            headers=admin_headers,
+        )
+        assert process.status_code == 201, process.text
+        assignment = client.post(
+            "/api/v1/assignments",
+            json={
+                "employee_id": employee_id,
+                "brand_id": brand_id,
+                "process_id": process.json()["id"],
+                "start_date": "2025-01-01",
+                "allocation_percentage": 100,
+                "priority": 1,
+            },
+            headers=admin_headers,
+        )
+        assert assignment.status_code == 201, assignment.text
+
+        generated = client.post(
+            "/api/v1/rosters/generate",
+            json={"year": 2027, "month": 1, "brand_id": brand_id},
+            headers=admin_headers,
+        )
+        assert generated.status_code == 200, generated.text
+        roster_id = generated.json()["id"]
+        assert len(generated.json()["entries"]) == 31
+
+        early_publish = client.post(
+            f"/api/v1/rosters/{roster_id}/publish",
+            headers=admin_headers,
+        )
+        assert early_publish.status_code == 409
+        submitted = client.post(
+            f"/api/v1/rosters/{roster_id}/submit-approval",
+            headers=admin_headers,
+        )
+        assert submitted.status_code == 200, submitted.text
+
+        action = {"action": "approve", "comments": None}
+        cross_pod_review = client.post(
+            f"/api/v1/rosters/{roster_id}/pod-approve",
+            json=action,
+            headers=other_pod_lead_headers,
+        )
+        assert cross_pod_review.status_code == 403
+        pod_review = client.post(
+            f"/api/v1/rosters/{roster_id}/pod-approve",
+            json=action,
+            headers=pod_lead_headers,
+        )
+        assert pod_review.status_code == 200
+        assert pod_review.json()["approval_status"] == "pending_manager_approval"
+
+        manager_review = client.post(
+            f"/api/v1/rosters/{roster_id}/manager-approve",
+            json=action,
+            headers=manager_headers,
+        )
+        assert manager_review.status_code == 200, manager_review.text
+        assert manager_review.json()["approval_status"] == "approved"
+        published = client.post(
+            f"/api/v1/rosters/{roster_id}/publish",
+            headers=admin_headers,
+        )
+        assert published.status_code == 200, published.text
+        assert published.json()["status"] == "published"
+
+        removed_assignment = client.delete(
+            f"/api/v1/assignments/{assignment.json()['id']}",
+            headers=admin_headers,
+        )
+        assert removed_assignment.status_code == 204
+        change_requests = client.get(
+            f"/api/v1/rosters/approval-requests?roster_id={roster_id}",
+            headers=admin_headers,
+        )
+        assert change_requests.status_code == 200
+        assert any(
+            request["change_type"] == "affected_regeneration"
+            and request["status"] == "pending"
+            and '"trigger": "assignment_change"' in request["payload_json"]
+            for request in change_requests.json()
+        )
+    finally:
+        app.dependency_overrides.clear()
+        engine.dispose()

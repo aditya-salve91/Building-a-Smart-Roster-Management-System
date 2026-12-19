@@ -325,6 +325,50 @@ export interface WeeklyOffItem {
   employee_name?: string | null;
 }
 
+export interface EmployeePreference {
+  id: number;
+  employee_id: number;
+  preference_type: 'weekly_off_day' | 'working_day' | 'shift' | 'unavailable' | 'leave_date';
+  start_date: string;
+  end_date: string;
+  weekday: number | null;
+  shift_start: string | null;
+  shift_end: string | null;
+  priority: number;
+  status: 'pending' | 'approved' | 'rejected';
+  note: string | null;
+  rejection_reason: string | null;
+  reviewed_by: number | null;
+  reviewed_at: string | null;
+  created_at: string;
+  employee_name?: string | null;
+}
+
+export interface WeeklyOffFairnessRow {
+  employee_id: number;
+  employee_name: string;
+  pod_id: number | null;
+  pod_name: string | null;
+  total_weekly_offs: number;
+  weekend_offs: number;
+  historical_weekend_offs: number;
+  scheduled_workdays: number;
+  configured: boolean;
+  preferred_weekday_match: number;
+  fairness_score: number;
+  distribution_status: 'balanced' | 'above_average' | 'below_average' | 'not_configured';
+}
+
+export interface WeeklyOffFairnessReport {
+  year: number;
+  month: number;
+  employee_count: number;
+  average_weekly_offs: number;
+  average_weekend_offs: number;
+  balanced_count: number;
+  items: WeeklyOffFairnessRow[];
+}
+
 export interface LeaveRequest {
   id: number;
   employee_id: number;
@@ -354,6 +398,7 @@ export interface RosterSummary {
   pod_id: number | null;
   brand_id: number | null;
   status: 'draft' | 'published' | 'archived';
+  approval_status?: string;
   generated_at: string;
   published_at?: string | null;
 }
@@ -420,11 +465,16 @@ export interface BackupCandidate {
   full_name: string;
   designation: string;
   pod_id: number | null;
+  pod_name?: string | null;
   is_assigned_backup: boolean;
   skill_match: boolean;
+  eligibility_status?: string;
   current_month_days: number;
+  current_workload?: number;
   max_working_days: number;
+  recommendation_score?: number;
   match_reason: string;
+  limitations?: string[];
 }
 
 export interface RosterVersion {
@@ -445,6 +495,84 @@ export interface ApprovalRequestItem {
   status: string;
   reviewed_by: number | null;
   reviewed_at: string | null;
+}
+
+export interface RosterAlternative {
+  id: number;
+  roster_id: number;
+  strategy: string;
+  status: string;
+  metrics_json: string;
+  snapshot_json: string;
+  created_by: number;
+  created_at: string;
+}
+
+export interface RosterApprovalHistory {
+  id: number;
+  roster_id: number;
+  stage: string;
+  action: string;
+  reviewer_id: number;
+  pod_id: number | null;
+  comments: string | null;
+  created_at: string;
+}
+
+export interface NotificationItem {
+  id: number;
+  event_type: string;
+  message: string;
+  metadata_json: string;
+  is_read: boolean;
+  created_at: string;
+}
+
+export interface ConflictExplanation {
+  conflict_id: number;
+  conflict_summary: string;
+  cause: string;
+  impact: string;
+  eligible_resolution_options: Array<{
+    employee_id?: number;
+    employee_name?: string;
+    action?: string;
+    reason: string;
+    ranking_score?: number;
+    limitations?: string[];
+  }>;
+  explanation_source: string;
+  ai_used: boolean;
+}
+
+export interface ChangeImpact {
+  roster_id: number;
+  affected_employee_id: number;
+  start_date: string;
+  end_date: string;
+  affected_entries: number;
+  proposed_changes: Array<{
+    entry_id: number;
+    date: string;
+    brand_id: number;
+    process_id: number;
+    previous_employee_id: number;
+    employee_id: number;
+    candidate_name: string;
+    recommendation_reason: string;
+    coverage_before: number;
+    coverage_after: number;
+  }>;
+  unresolved_conflicts: Array<{
+    entry_id: number;
+    date: string;
+    brand_id: number;
+    process_id: number;
+    required_staffing: number;
+    coverage_before: number;
+    coverage_after: number;
+    reason: string;
+  }>;
 }
 
 export interface ValidateResult {

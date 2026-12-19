@@ -1,12 +1,13 @@
+import json
 from fastapi import APIRouter, Depends, HTTPException, status
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from app.database import get_db
 from app.dependencies import get_current_user, log_audit, require_roles
 from app.models.core import (
-    Brand, BrandOperatingRule, Employee, EmployeeAssignment, Pod, Process,
-    ProcessOperatingRule, User,
+    ApprovalRequest, Brand, BrandOperatingRule, Employee, EmployeeAssignment,
+    Pod, Process, ProcessOperatingRule, Roster, RosterEntry, RosterStatus, User,
 )
 from app.schemas import (
     AssignmentCreate, AssignmentOut, AssignmentUpdate,
@@ -14,11 +15,168 @@ from app.schemas import (
     PodCreate, PodOut, PodUpdate,
     ProcessCreate, ProcessOut, ProcessRuleOut, ProcessRulePayload, ProcessUpdate,
 )
+from app.services.coverage_validator import compute_coverage_matrix, validate_roster
+from app.services.change_management_service import build_change_impact
 
 pod_router = APIRouter(prefix="/pods", tags=["Pods"])
 brand_router = APIRouter(prefix="/brands", tags=["Brands"])
 process_router = APIRouter(prefix="/processes", tags=["Processes"])
 assignment_router = APIRouter(prefix="/assignments", tags=["Assignments"])
+
+
+def _capture_rule_coverage(
+    db: Session,
+    brand_id: int,
+    process_id: int | None = None,
+) -> dict[int, dict]:
+    roster_query = select(Roster).where(
+        Roster.status != RosterStatus.archived,
+        or_(Roster.brand_id == brand_id, Roster.brand_id.is_(None)),
+    )
+    snapshots = {}
+    for roster in db.scalars(roster_query):
+        items = [
+            item for item in compute_coverage_matrix(db, roster.id)
+            if item["brand_id"] == brand_id
+            and (process_id is None or item["process_id"] == process_id)
+        ]
+        required = sum(item["required_staffing"] for item in items)
+        satisfied = sum(
+            min(item["actual_staffing"], item["required_staffing"])
+            for item in items
+        )
+        snapshots[roster.id] = {
+            "required_slots": required,
+            "satisfied_slots": satisfied,
+            "coverage_percentage": round(satisfied / required * 100, 2) if required else 100.0,
+        }
+    return snapshots
+
+
+def _revalidate_rule_impact(
+    db: Session,
+    user: User,
+    brand_id: int,
+    before: dict[int, dict],
+    rule_scope: str,
+    process_id: int | None = None,
+) -> None:
+    for roster_id, before_metrics in before.items():
+        validation = validate_roster(db, roster_id)
+        after = _capture_rule_coverage(db, brand_id, process_id).get(roster_id, {
+            "required_slots": 0,
+            "satisfied_slots": 0,
+            "coverage_percentage": 100.0,
+        })
+        details = {
+            "rule_scope": rule_scope,
+            "brand_id": brand_id,
+            "process_id": process_id,
+            "roster_id": roster_id,
+            "before": before_metrics,
+            "after": after,
+            "conflicts_after": validation["conflict_count"],
+        }
+        log_audit(
+            db,
+            user,
+            "revalidate_operating_rule_impact",
+            "roster",
+            roster_id,
+            json.dumps(details),
+        )
+    if before:
+        db.commit()
+
+
+def _record_assignment_impact(
+    db: Session,
+    user: User,
+    previous: dict,
+    current: EmployeeAssignment | None,
+) -> None:
+    if not previous["is_active"]:
+        return
+    conditions = [
+        RosterEntry.employee_id == previous["employee_id"],
+        RosterEntry.brand_id == previous["brand_id"],
+        RosterEntry.process_id == previous["process_id"],
+        RosterEntry.date >= previous["start_date"],
+        Roster.status != RosterStatus.archived,
+    ]
+    if previous["end_date"] is not None:
+        conditions.append(RosterEntry.date <= previous["end_date"])
+    roster_entries = list(db.scalars(
+        select(RosterEntry)
+        .join(Roster, Roster.id == RosterEntry.roster_id)
+        .where(*conditions)
+        .order_by(RosterEntry.roster_id, RosterEntry.date)
+    ))
+    entries_by_roster: dict[int, list[RosterEntry]] = {}
+    for entry in roster_entries:
+        still_assigned = bool(
+            current
+            and current.is_active
+            and current.employee_id == previous["employee_id"]
+            and current.brand_id == previous["brand_id"]
+            and current.process_id == previous["process_id"]
+            and current.start_date <= entry.date
+            and (current.end_date is None or current.end_date >= entry.date)
+        )
+        other_assignment = db.scalar(select(EmployeeAssignment.id).where(
+            EmployeeAssignment.id != previous["id"],
+            EmployeeAssignment.employee_id == previous["employee_id"],
+            EmployeeAssignment.brand_id == previous["brand_id"],
+            EmployeeAssignment.process_id == previous["process_id"],
+            EmployeeAssignment.is_active.is_(True),
+            EmployeeAssignment.start_date <= entry.date,
+            or_(
+                EmployeeAssignment.end_date.is_(None),
+                EmployeeAssignment.end_date >= entry.date,
+            ),
+        ).limit(1))
+        if not still_assigned and not other_assignment:
+            entries_by_roster.setdefault(entry.roster_id, []).append(entry)
+
+    for roster_id, affected_entries in entries_by_roster.items():
+        validate_roster(db, roster_id)
+        proposed_changes = []
+        unresolved_conflicts = []
+        for entry in affected_entries:
+            impact = build_change_impact(
+                db,
+                roster_id,
+                previous["employee_id"],
+                entry.date,
+                entry.date,
+            )
+            proposed_changes.extend(impact["proposed_changes"])
+            unresolved_conflicts.extend(impact["unresolved_conflicts"])
+        payload = {
+            "roster_id": roster_id,
+            "affected_employee_id": previous["employee_id"],
+            "start_date": min(entry.date for entry in affected_entries).isoformat(),
+            "end_date": max(entry.date for entry in affected_entries).isoformat(),
+            "affected_entries": len(affected_entries),
+            "proposed_changes": proposed_changes,
+            "unresolved_conflicts": unresolved_conflicts,
+            "trigger": "assignment_change",
+        }
+        request = ApprovalRequest(
+            roster_id=roster_id,
+            requested_by=user.id,
+            change_type="affected_regeneration",
+            payload_json=json.dumps(payload),
+            status="pending",
+        )
+        db.add(request)
+        db.flush()
+        log_audit(
+            db, user, "propose_affected_regeneration", "roster", roster_id,
+            f"Approval request {request.id} triggered by assignment change",
+        )
+    if entries_by_roster:
+        db.commit()
 
 
 def _enrich_pod(db: Session, pod: Pod) -> PodOut:
@@ -268,6 +426,7 @@ def update_brand_rule(
     brand = db.get(Brand, brand_id)
     if not brand:
         raise HTTPException(404, "Brand not found")
+    before = _capture_rule_coverage(db, brand_id)
     rule = db.scalar(select(BrandOperatingRule).where(BrandOperatingRule.brand_id == brand_id))
     if not rule:
         rule = BrandOperatingRule(brand_id=brand_id, **payload.model_dump())
@@ -278,6 +437,7 @@ def update_brand_rule(
     log_audit(db, user, "update_brand_rule", "brand", brand_id, f"Set mode={payload.operating_mode}")
     db.commit()
     db.refresh(rule)
+    _revalidate_rule_impact(db, user, brand_id, before, "brand")
     return rule
 
 
@@ -377,6 +537,7 @@ def update_process_rule(
     process = db.get(Process, process_id)
     if not process:
         raise HTTPException(404, "Process not found")
+    before = _capture_rule_coverage(db, process.brand_id, process.id)
     rule = db.scalar(select(ProcessOperatingRule).where(ProcessOperatingRule.process_id == process_id))
     if not rule:
         rule = ProcessOperatingRule(process_id=process_id, **payload.model_dump())
@@ -387,6 +548,9 @@ def update_process_rule(
     log_audit(db, user, "update_process_rule", "process", process_id, f"Set mode={payload.operating_mode}")
     db.commit()
     db.refresh(rule)
+    _revalidate_rule_impact(
+        db, user, process.brand_id, before, "process", process.id
+    )
     return rule
 
 
@@ -456,6 +620,15 @@ def update_assignment(
     assignment = db.get(EmployeeAssignment, assignment_id)
     if not assignment:
         raise HTTPException(404, "Assignment not found")
+    previous = {
+        "id": assignment.id,
+        "employee_id": assignment.employee_id,
+        "brand_id": assignment.brand_id,
+        "process_id": assignment.process_id,
+        "start_date": assignment.start_date,
+        "end_date": assignment.end_date,
+        "is_active": assignment.is_active,
+    }
     data = payload.model_dump(exclude_unset=True)
     for key, value in data.items():
         setattr(assignment, key, value)
@@ -464,6 +637,7 @@ def update_assignment(
     log_audit(db, user, "update_assignment", "assignment", assignment.id, f"Updated assignment {assignment.id}")
     db.commit()
     db.refresh(assignment)
+    _record_assignment_impact(db, user, previous, assignment)
     return _enrich_assignment(db, assignment)
 
 
@@ -476,6 +650,16 @@ def delete_assignment(
     assignment = db.get(EmployeeAssignment, assignment_id)
     if not assignment:
         raise HTTPException(404, "Assignment not found")
+    previous = {
+        "id": assignment.id,
+        "employee_id": assignment.employee_id,
+        "brand_id": assignment.brand_id,
+        "process_id": assignment.process_id,
+        "start_date": assignment.start_date,
+        "end_date": assignment.end_date,
+        "is_active": assignment.is_active,
+    }
     log_audit(db, user, "delete_assignment", "assignment", assignment.id, f"Deleted assignment {assignment.id}")
     db.delete(assignment)
     db.commit()
+    _record_assignment_impact(db, user, previous, None)

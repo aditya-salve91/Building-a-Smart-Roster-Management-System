@@ -1,6 +1,7 @@
 from app.models.core import (
     User, Employee, Pod, Brand, Process, EmployeeAssignment,
     BrandOperatingRule, ProcessOperatingRule, EmployeeAvailability,
-    WeeklyOff, LeaveRequest, PublicHoliday, CompOff, Roster,
-    RosterEntry, RosterConflict, RosterVersion, ApprovalRequest, AuditLog,
+    WeeklyOff, EmployeePreference, LeaveRequest, PublicHoliday, CompOff, Roster,
+    RosterEntry, RosterConflict, RosterVersion, ApprovalRequest,
+    RosterApprovalHistory, RosterAlternative, Notification, ExportHistory, AuditLog,
 )

@@ -11,7 +11,13 @@ from app.security import hash_password
 
 
 def seed_database(db: Session) -> None:
-    if db.scalar(select(User).where(User.email == "admin@datastraw.com")):
+    existing_admin = db.scalar(select(User).where(User.email == "admin@datastraw.com"))
+    if existing_admin:
+        pod_lead_user = db.scalar(select(User).where(User.email == "podlead@datastraw.com"))
+        pod_lead_employee = db.scalar(select(Employee).where(Employee.email == "lead1@datastraw.com"))
+        if pod_lead_user and pod_lead_employee and pod_lead_user.employee_id is None:
+            pod_lead_user.employee_id = pod_lead_employee.id
+            db.commit()
         return
 
     users = [
@@ -50,6 +56,9 @@ def seed_database(db: Session) -> None:
         db.flush()
         pod_leads.append(lead)
         pods[index].lead_employee_id = lead.id
+    pod_lead_user = db.scalar(select(User).where(User.email == "podlead@datastraw.com"))
+    if pod_lead_user:
+        pod_lead_user.employee_id = pod_leads[0].id
 
     employees = list(pod_leads)
     for index in range(26):

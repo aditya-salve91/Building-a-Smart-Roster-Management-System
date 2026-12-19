@@ -17,6 +17,10 @@ from app.routers.rosters import router as rosters_router
 from app.routers.dashboard import router as dashboard_router
 from app.routers.analytics import router as analytics_router
 from app.routers.conflicts import router as conflicts_router
+from app.routers.preferences import router as preferences_router
+from app.routers.notifications import router as notifications_router
+from app.routers.exports import router as exports_router
+from app.routers.conflict_explanations import router as conflict_explanations_router
 
 
 @asynccontextmanager
@@ -65,6 +69,10 @@ ROUTERS = [
     dashboard_router,
     analytics_router,
     conflicts_router,
+    preferences_router,
+    notifications_router,
+    exports_router,
+    conflict_explanations_router,
 ]
 
 # Primary versioned API (/api/v1/...)

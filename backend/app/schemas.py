@@ -276,6 +276,46 @@ class WeeklyOffOut(ORMModel):
     employee_name: str | None = None
 
 
+class EmployeePreferenceCreate(BaseModel):
+    employee_id: int | None = None
+    preference_type: Literal["weekly_off_day", "working_day", "shift", "unavailable", "leave_date"]
+    start_date: date
+    end_date: date
+    weekday: int | None = Field(default=None, ge=0, le=6)
+    shift_start: str | None = Field(default=None, pattern=r"^\d{2}:\d{2}$")
+    shift_end: str | None = Field(default=None, pattern=r"^\d{2}:\d{2}$")
+    priority: int = Field(default=1, ge=1, le=5)
+    note: str | None = None
+
+
+class EmployeePreferenceUpdate(BaseModel):
+    priority: int | None = Field(default=None, ge=1, le=5)
+    rejection_reason: str | None = None
+
+
+class PreferenceDecision(BaseModel):
+    rejection_reason: str | None = None
+
+
+class EmployeePreferenceOut(ORMModel):
+    id: int
+    employee_id: int
+    preference_type: str
+    start_date: date
+    end_date: date
+    weekday: int | None
+    shift_start: str | None
+    shift_end: str | None
+    priority: int
+    status: str
+    note: str | None
+    rejection_reason: str | None
+    reviewed_by: int | None
+    reviewed_at: datetime | None
+    created_at: datetime
+    employee_name: str | None = None
+
+
 class LeaveCreate(BaseModel):
     employee_id: int
     leave_type: str = "planned"
@@ -403,6 +443,7 @@ class RosterOut(ORMModel):
     pod_id: int | None
     brand_id: int | None
     status: str
+    approval_status: str = "draft"
     generated_at: datetime
     published_at: datetime | None = None
 
@@ -438,6 +479,49 @@ class ApprovalRequestOut(ORMModel):
     status: str
     reviewed_by: int | None
     reviewed_at: datetime | None
+
+
+class RosterApprovalAction(BaseModel):
+    action: Literal["approve", "reject", "request_changes"]
+    comments: str | None = None
+
+
+class RosterApprovalHistoryOut(ORMModel):
+    id: int
+    roster_id: int
+    stage: str
+    action: str
+    reviewer_id: int
+    pod_id: int | None
+    comments: str | None
+    created_at: datetime
+
+
+class NotificationOut(ORMModel):
+    id: int
+    event_type: str
+    message: str
+    metadata_json: str
+    is_read: bool
+    created_at: datetime
+
+
+class RosterAlternativeOut(ORMModel):
+    id: int
+    roster_id: int
+    strategy: str
+    status: str
+    metrics_json: str
+    snapshot_json: str
+    created_by: int
+    created_at: datetime
+
+
+class AffectedRegenerationRequest(BaseModel):
+    roster_id: int
+    employee_id: int
+    start_date: date
+    end_date: date
 
 
 class DashboardOut(BaseModel):
