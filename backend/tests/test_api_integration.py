@@ -43,6 +43,9 @@ def test_full_end_to_end_api_workflow():
     try:
         # 1. Health check
         assert client.get("/api/v1/health").status_code == 200
+        assert client.get("/docs").status_code == 404
+        assert client.get("/redoc").status_code == 404
+        assert client.get("/openapi.json").status_code == 404
 
         # 2. Invalid credentials rejected
         assert client.post("/api/v1/auth/login", json={"email": "admin@datastraw.com", "password": "wrong"}).status_code == 401

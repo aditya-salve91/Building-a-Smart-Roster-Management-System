@@ -3,7 +3,6 @@ import { CommonModule } from '@angular/common';
 import { Router, RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router';
 import { AuthService } from './core/services/auth.service';
 import { ToastService } from './core/services/toast.service';
-import { environment } from '../environments/environment';
 
 @Component({
   selector: 'app-root',
@@ -16,7 +15,6 @@ export class AppComponent implements OnInit {
   readonly auth = inject(AuthService);
   readonly toast = inject(ToastService);
   private router = inject(Router);
-  readonly docsUrl = environment.apiDocsUrl;
   sidebarOpen = false;
 
   ngOnInit(): void {

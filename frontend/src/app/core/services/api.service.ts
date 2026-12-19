@@ -38,7 +38,6 @@ import {
 export class ApiService {
   private http = inject(HttpClient);
   readonly baseUrl = environment.apiBaseUrl;
-  readonly docsUrl = environment.apiDocsUrl;
   private readonly reqTimeout = environment.requestTimeoutMs;
 
   private get<T>(path: string, params?: HttpParams): Observable<T> {

@@ -12,7 +12,6 @@ A production-style, database-backed workforce and monthly roster platform built 
 - Approved leave, weekly-off, holiday, workload, and staffing checks
 - Draft, validation, publishing, and conflict resolution workflows
 - Seeded challenging scenario: Brand A / Rahul / Customer Support plus backup coverage
-- Swagger/OpenAPI documentation
 
 ## Demo accounts
 
@@ -71,7 +70,7 @@ cd C:\Users\Admin\OneDrive\Building-a-Smart-Roster-Management-System\backend
 
 Backend: `http://127.0.0.1:8000`
 
-Swagger: `http://127.0.0.1:8000/docs`
+Interactive Swagger, ReDoc, and OpenAPI schema endpoints are disabled so API details are not publicly exposed.
 
 The checked-in `backend\.env.example` contains placeholders only. Keep real database passwords and JWT secrets in ignored `.env` files; URL-encode reserved characters in passwords before putting them in `DATABASE_URL`.
 

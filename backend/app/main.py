@@ -35,6 +35,9 @@ app = FastAPI(
     title=settings.app_name,
     version="1.0.0",
     description="DataStraw Smart Roster Management System API",
+    docs_url=None,
+    redoc_url=None,
+    openapi_url=None,
     lifespan=lifespan,
 )
 app.add_middleware(
