@@ -15,6 +15,7 @@ from app.routers.availability import (
 )
 from app.routers.rosters import router as rosters_router
 from app.routers.dashboard import router as dashboard_router
+from app.routers.analytics import router as analytics_router
 from app.routers.conflicts import router as conflicts_router
 
 
@@ -62,6 +63,7 @@ ROUTERS = [
     weekly_off_router,
     rosters_router,
     dashboard_router,
+    analytics_router,
     conflicts_router,
 ]
 

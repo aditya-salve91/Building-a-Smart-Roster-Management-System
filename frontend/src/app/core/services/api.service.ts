@@ -4,6 +4,8 @@ import { Observable, timeout } from 'rxjs';
 import { environment } from '../../../environments/environment';
 import {
   ApprovalRequestItem,
+  AnalyticsDashboard,
+  AnalyticsFilters,
   AuthToken,
   AvailabilityOverride,
   BackupCandidate,
@@ -72,6 +74,21 @@ export class ApiService {
   // ── Dashboard ─────────────────────────────────────────────────────────────
   dashboard(): Observable<DashboardStats> {
     return this.get<DashboardStats>('/dashboard/stats');
+  }
+
+  analyticsDashboard(filters: AnalyticsFilters): Observable<AnalyticsDashboard> {
+    let params = new HttpParams()
+      .set('year', String(filters.year))
+      .set('month', String(filters.month));
+    if (filters.pod_id !== null) params = params.set('pod_id', String(filters.pod_id));
+    if (filters.brand_id !== null) params = params.set('brand_id', String(filters.brand_id));
+    if (filters.process_id !== null) params = params.set('process_id', String(filters.process_id));
+    if (filters.employee_id !== null) params = params.set('employee_id', String(filters.employee_id));
+    if (filters.conflict_type !== null) params = params.set('conflict_type', filters.conflict_type);
+    if (filters.resolution_status !== null) {
+      params = params.set('resolution_status', filters.resolution_status);
+    }
+    return this.get<AnalyticsDashboard>('/analytics/dashboard', params);
   }
 
   brandCoverage(): Observable<BrandCoverageStat[]> {

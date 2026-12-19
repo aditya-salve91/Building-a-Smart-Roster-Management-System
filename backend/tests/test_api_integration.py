@@ -144,6 +144,18 @@ def test_full_end_to_end_api_workflow():
         # Dec 10 has approved leave -> should have insufficient_staffing conflict
         dec10_conflicts = [c for c in roster["conflicts"] if c["date"] == "2026-12-10" and c["conflict_type"] == "insufficient_staffing"]
         assert len(dec10_conflicts) == 1
+        analytics = client.get(
+            f"/api/v1/analytics/dashboard?year=2026&month=12&brand_id={brand_id}",
+            headers=admin_hdr,
+        )
+        assert analytics.status_code == 200, analytics.text
+        analytics_data = analytics.json()
+        assert analytics_data["roster"]["active_employee_count"] == 1
+        for day in analytics_data["roster"]["daily_status"]:
+            assert sum(day[key] for key in (
+                "working", "approved_leave", "weekly_off", "comp_off",
+                "public_holiday", "unavailable", "unassigned",
+            )) == 1
 
         # 9. Views do NOT hit /{roster_id} bug
         assert client.get("/api/v1/rosters/company-view?year=2026&month=12", headers=admin_hdr).status_code == 200
@@ -201,6 +213,50 @@ def test_full_end_to_end_api_workflow():
         assert d["pending_leave_requests"] >= 1
         assert d["unresolved_conflicts"] >= 1
         assert d["total_brands"] >= 26
+    finally:
+        app.dependency_overrides.clear()
+        engine.dispose()
+
+
+def test_analytics_dashboard_returns_scoped_database_counts():
+    client, engine = _make_client()
+    try:
+        assert client.get("/api/v1/analytics/dashboard?year=2026&month=12").status_code == 401
+        headers = _login(client, "admin@datastraw.com", "admin")
+        response = client.get(
+            "/api/v1/analytics/dashboard?year=2026&month=12",
+            headers=headers,
+        )
+        assert response.status_code == 200, response.text
+        analytics = response.json()
+
+        assert analytics["summary"]["total_employees"] > 0
+        assert sum(row["employee_count"] for row in analytics["employees"]["by_pod"]) == analytics["summary"]["total_employees"]
+        assert sum(row["count"] for row in analytics["employees"]["statuses"]) == analytics["summary"]["total_employees"]
+        assert len(analytics["leaves"]["monthly_trend"]) == 12
+        assert len(analytics["conflicts"]["monthly_trend"]) == 12
+        if analytics["roster"]["roster_id"] is not None:
+            assert sum(row["required_slots"] for row in analytics["roster"]["coverage_trend"]) == analytics["summary"]["required_slots"]
+            assert sum(row["filled_slots"] for row in analytics["roster"]["coverage_trend"]) == analytics["summary"]["filled_slots"]
+            for day in analytics["roster"]["daily_status"]:
+                status_total = sum(day[key] for key in (
+                    "working", "approved_leave", "weekly_off", "comp_off",
+                    "public_holiday", "unavailable", "unassigned",
+                ))
+                assert status_total == analytics["roster"]["active_employee_count"]
+        else:
+            assert analytics["summary"]["monthly_coverage_percentage"] is None
+            assert analytics["summary"]["required_slots"] > 0
+
+        pod_id = analytics["options"]["pods"][0]["id"]
+        filtered = client.get(
+            f"/api/v1/analytics/dashboard?year=2026&month=12&pod_id={pod_id}",
+            headers=headers,
+        )
+        assert filtered.status_code == 200, filtered.text
+        filtered_data = filtered.json()
+        assert filtered_data["filters"]["pod_id"] == pod_id
+        assert all(row["pod_id"] == pod_id for row in filtered_data["employees"]["by_pod"])
     finally:
         app.dependency_overrides.clear()
         engine.dispose()

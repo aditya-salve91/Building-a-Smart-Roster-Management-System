@@ -52,6 +52,144 @@ export interface DashboardStats {
   upcoming_holidays: Holiday[];
 }
 
+export interface AnalyticsFilters {
+  year: number;
+  month: number;
+  pod_id: number | null;
+  brand_id: number | null;
+  process_id: number | null;
+  employee_id: number | null;
+  conflict_type: string | null;
+  resolution_status: string | null;
+}
+
+export interface AnalyticsOption {
+  id: number;
+  name: string;
+  pod_id?: number | null;
+  brand_id?: number;
+}
+
+export interface AnalyticsDashboard {
+  filters: AnalyticsFilters;
+  options: {
+    pods: AnalyticsOption[];
+    brands: AnalyticsOption[];
+    processes: AnalyticsOption[];
+    employees: AnalyticsOption[];
+    conflict_types: string[];
+    resolution_statuses: string[];
+  };
+  summary: {
+    total_employees: number;
+    active_employees: number;
+    assigned_employees: number;
+    total_brands: number;
+    total_processes: number;
+    total_pods: number;
+    scheduled_employees: number;
+    monthly_coverage_percentage: number | null;
+    required_slots: number;
+    filled_slots: number;
+    total_conflicts: number;
+    unresolved_conflicts: number;
+  };
+  employees: {
+    by_pod: Array<{ pod_id: number | null; pod_name: string; lead_name: string | null; employee_count: number }>;
+    statuses: Array<{ status: string; count: number }>;
+    workload: Array<{
+      employee_id: number;
+      employee_name: string;
+      pod_id: number | null;
+      assigned_brands: number;
+      assigned_processes: number;
+      scheduled_days: number;
+    }>;
+  };
+  brands: {
+    allocation: Array<{
+      brand_id: number;
+      brand_name: string;
+      employee_count: number;
+      staffing_pattern: 'unassigned' | 'single_employee' | 'multiple_employees';
+    }>;
+    coverage: Array<{
+      brand_id: number;
+      brand_name: string;
+      required_slots: number;
+      filled_slots: number;
+      coverage_percentage: number | null;
+      assigned_employees: number;
+    }>;
+  };
+  processes: {
+    distribution: Array<{
+      process_id: number;
+      process_name: string;
+      brand_id: number;
+      brand_name: string;
+      employee_count: number;
+    }>;
+    coverage: Array<{
+      process_id: number;
+      process_name: string;
+      brand_name: string;
+      required_slots: number;
+      filled_slots: number;
+      unfilled_slots: number;
+    }>;
+  };
+  roster: {
+    roster_id: number | null;
+    active_employee_count: number;
+    daily_status: Array<{
+      date: string;
+      working: number;
+      approved_leave: number;
+      weekly_off: number;
+      comp_off: number;
+      public_holiday: number;
+      unavailable: number;
+      unassigned: number;
+    }>;
+    coverage_trend: Array<{
+      date: string;
+      required_slots: number;
+      filled_slots: number;
+      unfilled_slots: number;
+      coverage_percentage: number | null;
+      working_employees: number;
+    }>;
+    weekly_comparison: Array<{
+      week: number;
+      required_slots: number;
+      filled_slots: number;
+      unfilled_slots: number;
+    }>;
+  };
+  leaves: {
+    monthly_trend: Array<{
+      month: number;
+      month_name: string;
+      approved_requests: number;
+      approved_leave_days: number;
+    }>;
+    by_type: Array<{ leave_type: string; requests: number; leave_days: number }>;
+    by_pod: Array<{
+      pod_id: number | null;
+      pod_name: string;
+      requests: number;
+      leave_days: number;
+    }>;
+  };
+  conflicts: {
+    distribution: Array<{ conflict_type: string; count: number }>;
+    severity: Array<{ severity: string; count: number }>;
+    by_brand: Array<{ brand_id: number; brand_name: string; unresolved_conflicts: number }>;
+    monthly_trend: Array<{ month: number; month_name: string; conflicts: number }>;
+  };
+}
+
 export interface BrandCoverageStat {
   brand_id: number;
   brand_name: string;

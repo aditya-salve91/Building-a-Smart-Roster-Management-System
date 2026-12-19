@@ -5,7 +5,9 @@ A production-style, database-backed workforce and monthly roster platform built 
 ## Features
 
 - JWT authentication and role-based access control
+- HeroUI-inspired Angular theme with shared rounded surfaces, accessible controls, and responsive navigation
 - Dashboard metrics from live backend APIs
+- Signal-managed ECharts workforce analytics with month, pod, brand, process, employee, and conflict filters; live data refreshes every 30 seconds and can be refreshed manually
 - 30-seed employees, 25 brands, 4 pods, and dynamic processes
 - Employee, pod, brand, process, assignment, leave, holiday, and conflict APIs
 - Deterministic monthly roster generation
