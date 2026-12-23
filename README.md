@@ -145,30 +145,40 @@ postgresql+psycopg://USER:PASSWORD@HOST:5432/datastraw
 
 ## Deployment
 
-### Backend
+### Render (single service + PostgreSQL)
 
-Deploy `backend/` to Render, Railway, Azure App Service, or another Python host. Set:
+The root `render.yaml` Blueprint deploys the Angular frontend and FastAPI API together
+behind one HTTPS URL, plus a private Render PostgreSQL database. The container applies
+Alembic migrations on startup and creates one administrator using credentials supplied
+privately in Render during initial Blueprint setup.
 
-- `DATABASE_URL`
-- `JWT_SECRET`
-- `JWT_ALGORITHM=HS256`
-- `ACCESS_TOKEN_EXPIRE_MINUTES`
-- `CORS_ORIGINS=https://your-angular-domain`
-- `ENVIRONMENT=production`
+1. Push this repository, including `render.yaml`, to GitHub.
+2. In Render, choose **New → Blueprint**, connect the repository, and select its branch.
+3. During initial setup, enter the admin email and a unique password of at least 14 bytes
+   for `INITIAL_ADMIN_EMAIL` and `INITIAL_ADMIN_PASSWORD`. These are prompted by Render
+   and are not stored in the repository.
+4. Review the services and deploy. When the web service is healthy, open its `onrender.com`
+   URL and log in with the admin credentials you entered.
 
-Start command:
+This Blueprint uses Render's **free** web and Postgres plans for a demo. Free web services
+can spin down when idle, and free Postgres databases expire after 30 days. Upgrade the
+database to a paid plan before using it for persistent business data. Back up or migrate
+any data before changing plans.
 
-```text
-python -m uvicorn app.main:app --host 0.0.0.0 --port $PORT
-```
+The deployed database is private to the Render region and is not the local PostgreSQL
+database. The deployment does not seed demo employees or known demo passwords.
 
-Provision a managed PostgreSQL database and set `ENVIRONMENT=production`. Run migrations before starting traffic; seeding is explicit. Use HTTPS and a strong random JWT secret.
+### Other hosts
 
-### Frontend
+For separate frontend/API hosting, set `CORS_ORIGINS` to the exact frontend HTTPS origin,
+set the Angular production API base URL to the API's HTTPS `/api` URL, configure
+`DATABASE_URL` and a strong `JWT_SECRET`, run migrations before receiving traffic, and use
+HTTPS. The Render Blueprint instead keeps the frontend and API on the same origin.
 
-Update `baseUrl` in `frontend/src/app/core/api.service.ts` to the deployed backend URL, then build and deploy `frontend/dist/frontend` to Azure Static Web Apps, Netlify, Vercel, or a static web server:
+Build the frontend separately with:
 
 ```powershell
+cd C:\Users\Admin\OneDrive\Building-a-Smart-Roster-Management-System\frontend
 npm run build
 ```
 

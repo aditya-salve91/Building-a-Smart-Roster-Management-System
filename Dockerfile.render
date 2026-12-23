@@ -1,0 +1,35 @@
+FROM node:20-alpine AS frontend-build
+
+WORKDIR /workspace/frontend
+COPY frontend/package.json frontend/package-lock.json ./
+RUN npm ci
+COPY frontend/ ./
+RUN npm run build
+
+FROM python:3.13-slim
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1
+
+WORKDIR /app
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends nginx gettext-base \
+    && rm -rf /var/lib/apt/lists/*
+
+COPY backend/requirements.txt ./requirements.txt
+RUN pip install --no-cache-dir -r requirements.txt
+
+COPY backend/app ./app
+COPY backend/alembic ./alembic
+COPY backend/alembic.ini ./alembic.ini
+COPY backend/bootstrap_admin.py ./bootstrap_admin.py
+COPY deploy/nginx.conf.template /etc/nginx/templates/default.conf.template
+COPY deploy/start-render.sh ./start-render.sh
+COPY --from=frontend-build /workspace/frontend/dist/frontend/browser /usr/share/nginx/html
+
+RUN chmod +x ./start-render.sh
+
+EXPOSE 10000
+
+CMD ["./start-render.sh"]

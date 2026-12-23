@@ -6,6 +6,7 @@ from openpyxl import load_workbook
 from sqlalchemy import create_engine, func, select
 from sqlalchemy.orm import Session
 
+from app.config import Settings
 from app.database import Base
 from app.models.core import (
     Brand,
@@ -92,6 +93,15 @@ def _database():
     engine = create_engine("sqlite://")
     Base.metadata.create_all(engine)
     return engine
+
+
+def test_postgres_connection_strings_use_the_installed_psycopg_driver():
+    assert Settings(database_url="postgresql://user:pass@db.example.test/app").database_url == (
+        "postgresql+psycopg://user:pass@db.example.test/app"
+    )
+    assert Settings(database_url="postgres://user:pass@db.example.test/app").database_url == (
+        "postgresql+psycopg://user:pass@db.example.test/app"
+    )
 
 
 def test_approved_preferences_influence_schedule_and_unavailability_is_hard():
