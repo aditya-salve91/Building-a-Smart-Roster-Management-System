@@ -14,6 +14,12 @@ class Token(BaseModel):
     full_name: str
     email: str | None = None
     employee_id: int | None = None
+    refresh_token: str | None = None
+    expires_in: int | None = None
+
+
+class RefreshRequest(BaseModel):
+    refresh_token: str
 
 
 class LoginRequest(BaseModel):

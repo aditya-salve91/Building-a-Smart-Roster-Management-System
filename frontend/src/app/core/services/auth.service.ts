@@ -1,10 +1,12 @@
 import { Injectable, inject } from '@angular/core';
+import { HttpErrorResponse } from '@angular/common/http';
 import { Router } from '@angular/router';
-import { BehaviorSubject, Observable, tap } from 'rxjs';
+import { BehaviorSubject, Observable, catchError, map, of, tap, throwError } from 'rxjs';
 import { AuthToken, UserProfile, UserRole } from '../models';
 import { ApiService } from './api.service';
 
 const TOKEN_KEY = 'datastraw_token';
+const REFRESH_TOKEN_KEY = 'datastraw_refresh_token';
 const ROLE_KEY = 'datastraw_role';
 const NAME_KEY = 'datastraw_name';
 const EMAIL_KEY = 'datastraw_email';
@@ -24,6 +26,11 @@ export class AuthService {
   private router = inject(Router);
   private readonly sessionSubject = new BehaviorSubject<SessionInfo | null>(this.readStoredSession());
   readonly session$ = this.sessionSubject.asObservable();
+  private refreshTimer: ReturnType<typeof setTimeout> | null = null;
+
+  constructor() {
+    this.scheduleRefresh();
+  }
 
   get token(): string | null {
     const token = localStorage.getItem(TOKEN_KEY);
@@ -54,6 +61,32 @@ export class AuthService {
 
   get isAuthenticated(): boolean {
     return !!this.token;
+  }
+
+  ensureSession(): Observable<boolean> {
+    const token = localStorage.getItem(TOKEN_KEY);
+    if (token && !this.isTokenExpired(token, 60)) {
+      this.scheduleRefresh();
+      return of(true);
+    }
+
+    const refreshToken = localStorage.getItem(REFRESH_TOKEN_KEY);
+    if (!refreshToken) {
+      this.clearSession();
+      return of(false);
+    }
+
+    return this.api.refreshToken(refreshToken).pipe(
+      tap(res => this.persistSession(res, localStorage.getItem(EMAIL_KEY) || '')),
+      map(() => true),
+      catchError(error => {
+        if (error instanceof HttpErrorResponse && [400, 401].includes(error.status)) {
+          this.clearSession();
+          return of(false);
+        }
+        return throwError(() => error);
+      }),
+    );
   }
 
   get isManager(): boolean {
@@ -99,19 +132,33 @@ export class AuthService {
   }
 
   logout(redirect = true): void {
-    localStorage.removeItem(TOKEN_KEY);
-    localStorage.removeItem(ROLE_KEY);
-    localStorage.removeItem(NAME_KEY);
-    localStorage.removeItem(EMAIL_KEY);
-    localStorage.removeItem(EMP_ID_KEY);
-    this.sessionSubject.next(null);
+    this.clearSession();
     if (redirect) {
       this.router.navigate(['/login']);
     }
   }
 
+  private clearSession(): void {
+    if (this.refreshTimer) {
+      clearTimeout(this.refreshTimer);
+      this.refreshTimer = null;
+    }
+    localStorage.removeItem(TOKEN_KEY);
+    localStorage.removeItem(REFRESH_TOKEN_KEY);
+    localStorage.removeItem(ROLE_KEY);
+    localStorage.removeItem(NAME_KEY);
+    localStorage.removeItem(EMAIL_KEY);
+    localStorage.removeItem(EMP_ID_KEY);
+    this.sessionSubject.next(null);
+  }
+
   private persistSession(res: AuthToken, fallbackEmail: string): void {
     localStorage.setItem(TOKEN_KEY, res.access_token);
+    if (res.refresh_token) {
+      localStorage.setItem(REFRESH_TOKEN_KEY, res.refresh_token);
+    } else {
+      localStorage.removeItem(REFRESH_TOKEN_KEY);
+    }
     localStorage.setItem(ROLE_KEY, res.role);
     localStorage.setItem(NAME_KEY, res.full_name);
     localStorage.setItem(EMAIL_KEY, res.email || fallbackEmail);
@@ -127,6 +174,7 @@ export class AuthService {
       email: res.email || fallbackEmail,
       employeeId: res.employee_id ?? null,
     });
+    this.scheduleRefresh();
   }
 
   private readStoredSession(): SessionInfo | null {
@@ -147,15 +195,51 @@ export class AuthService {
     };
   }
 
-  private isTokenExpired(token: string): boolean {
+  private scheduleRefresh(): void {
+    if (this.refreshTimer) {
+      clearTimeout(this.refreshTimer);
+      this.refreshTimer = null;
+    }
+    if (!localStorage.getItem(REFRESH_TOKEN_KEY)) return;
+
+    const token = localStorage.getItem(TOKEN_KEY);
+    if (!token) return;
+    const expiresAt = this.tokenExpiry(token);
+    if (!expiresAt) return;
+
+    const delay = Math.max(0, expiresAt * 1000 - Date.now() - 60_000);
+    this.refreshTimer = setTimeout(() => this.refreshInBackground(), delay);
+  }
+
+  private refreshInBackground(): void {
+    const refreshToken = localStorage.getItem(REFRESH_TOKEN_KEY);
+    if (!refreshToken) return;
+
+    this.api.refreshToken(refreshToken).subscribe({
+      next: res => this.persistSession(res, localStorage.getItem(EMAIL_KEY) || ''),
+      error: (error: HttpErrorResponse) => {
+        if ([400, 401].includes(error.status)) {
+          this.logout();
+          return;
+        }
+        this.refreshTimer = setTimeout(() => this.refreshInBackground(), 30_000);
+      },
+    });
+  }
+
+  private tokenExpiry(token: string): number | null {
     try {
       const parts = token.split('.');
-      if (parts.length !== 3) return true;
+      if (parts.length !== 3) return null;
       const payload = JSON.parse(atob(parts[1].replace(/-/g, '+').replace(/_/g, '/')));
-      if (!payload.exp) return false;
-      return Date.now() >= payload.exp * 1000;
+      return typeof payload.exp === 'number' ? payload.exp : null;
     } catch {
-      return true;
+      return null;
     }
+  }
+
+  private isTokenExpired(token: string, marginSeconds = 0): boolean {
+    const expiresAt = this.tokenExpiry(token);
+    return expiresAt === null || Date.now() >= (expiresAt - marginSeconds) * 1000;
   }
 }

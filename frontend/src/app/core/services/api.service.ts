@@ -74,8 +74,8 @@ export class ApiService {
     return this.get<UserProfile>('/auth/me');
   }
 
-  refreshToken(): Observable<AuthToken> {
-    return this.post<AuthToken>('/auth/refresh', {});
+  refreshToken(refreshToken: string): Observable<AuthToken> {
+    return this.post<AuthToken>('/auth/refresh', { refresh_token: refreshToken });
   }
 
   // ── Dashboard ─────────────────────────────────────────────────────────────

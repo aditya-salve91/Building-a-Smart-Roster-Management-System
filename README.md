@@ -168,6 +168,13 @@ any data before changing plans.
 The deployed database is private to the Render region and is not the local PostgreSQL
 database. The deployment does not seed demo employees or known demo passwords.
 
+Render uses Supabase Auth for sign-in and verifies access tokens against the project's
+JWKS endpoint. Set `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY`, and `SUPABASE_JWKS_URL`
+in the web service environment. The Supabase user must have a matching active user record
+in the app database (same email); the app database continues to determine the user's role.
+Create the initial admin identity in Supabase Auth using the same email configured for
+`INITIAL_ADMIN_EMAIL`. The Supabase secret key is not needed for login or token verification.
+
 ### Other hosts
 
 For separate frontend/API hosting, set `CORS_ORIGINS` to the exact frontend HTTPS origin,

@@ -7,6 +7,8 @@ export interface AuthToken {
   full_name: string;
   email?: string | null;
   employee_id?: number | null;
+  refresh_token?: string | null;
+  expires_in?: number | null;
 }
 
 export interface UserProfile {
