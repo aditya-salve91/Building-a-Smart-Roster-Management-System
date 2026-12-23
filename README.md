@@ -173,7 +173,10 @@ JWKS endpoint. Set `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY`, and `SUPABASE_JWK
 in the web service environment. The Supabase user must have a matching active user record
 in the app database (same email); the app database continues to determine the user's role.
 Create the initial admin identity in Supabase Auth using the same email configured for
-`INITIAL_ADMIN_EMAIL`. The Supabase secret key is not needed for login or token verification.
+`INITIAL_ADMIN_EMAIL` and the password supplied as `INITIAL_ADMIN_PASSWORD`. For other
+accounts, create the identity in Supabase Auth and then provision its matching app
+user/role. The Supabase secret key is not needed for login or token verification. Supabase
+is the identity provider here; roster data remains in Render PostgreSQL.
 
 ### Other hosts
 

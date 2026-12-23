@@ -1,7 +1,11 @@
 import { HttpInterceptorFn } from '@angular/common/http';
 
 export const authInterceptor: HttpInterceptorFn = (req, next) => {
-  if (req.url.includes('/auth/login') || req.url.includes('/auth/refresh')) {
+  const isSupabaseRefresh = req.url.includes('/auth/refresh')
+    && typeof req.body === 'object'
+    && req.body !== null
+    && 'refresh_token' in req.body;
+  if (req.url.includes('/auth/login') || isSupabaseRefresh) {
     return next(req);
   }
   const token = localStorage.getItem('datastraw_token');

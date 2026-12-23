@@ -6,9 +6,13 @@ from cryptography.hazmat.primitives.asymmetric import rsa
 from jose import JWTError, jwt
 from jose.utils import base64url_encode
 from pydantic import ValidationError
+from sqlalchemy import create_engine
+from sqlalchemy.orm import Session
 
 from app import security
 from app.config import Settings
+from app.database import Base
+from app.models.core import Role, User
 
 
 def _token_and_jwks(issuer: str, role: str = "authenticated") -> tuple[str, dict]:
@@ -23,7 +27,7 @@ def _token_and_jwks(issuer: str, role: str = "authenticated") -> tuple[str, dict
     token = jwt.encode(
         {
             "sub": "4c7da1dd-45a1-44d2-a02e-36c467ec18ad",
-            "email": "roster@example.test",
+            "email": "roster@example.com",
             "role": role,
             "aud": "authenticated",
             "iss": issuer,
@@ -72,7 +76,7 @@ def test_supabase_token_is_verified_with_configured_jwks(monkeypatch):
 
     claims = security.verify_supabase_token(token)
 
-    assert claims["email"] == "roster@example.test"
+    assert claims["email"] == "roster@example.com"
     assert claims["role"] == "authenticated"
 
 
@@ -96,3 +100,52 @@ def test_supabase_token_rejects_unexpected_issuer_and_role(monkeypatch):
 def test_enabling_supabase_auth_requires_runtime_configuration():
     with pytest.raises(ValidationError, match="SUPABASE_JWKS_URL"):
         Settings(supabase_auth_enabled=True)
+
+
+def test_supabase_login_uses_the_linked_application_role(monkeypatch):
+    from app.routers import auth
+
+    settings = Settings(
+        supabase_auth_enabled=True,
+        supabase_url="https://project.supabase.co",
+        supabase_publishable_key="test-publishable-key",
+        supabase_jwks_url="https://project.supabase.co/auth/v1/.well-known/jwks.json",
+    )
+    monkeypatch.setattr(auth, "get_settings", lambda: settings)
+    monkeypatch.setattr(
+        auth,
+        "_request_supabase_session",
+        lambda _grant_type, _credentials: {
+            "access_token": "verified-supabase-token",
+            "refresh_token": "rotating-refresh-token",
+            "expires_in": 3600,
+        },
+    )
+    monkeypatch.setattr(
+        auth,
+        "verify_supabase_token",
+        lambda _token: {"email": "roster@example.com"},
+    )
+
+    engine = create_engine("sqlite://")
+    Base.metadata.create_all(engine)
+    try:
+        with Session(engine) as db:
+            db.add(User(
+                email="roster@example.com",
+                password_hash="unused-by-supabase-auth",
+                role=Role.operations_manager,
+                is_active=True,
+            ))
+            db.commit()
+
+            result = auth.login(
+                auth.LoginRequest(email="roster@example.com", password="supabase-password"),
+                db,
+            )
+
+        assert result.access_token == "verified-supabase-token"
+        assert result.refresh_token == "rotating-refresh-token"
+        assert result.role == "operations_manager"
+    finally:
+        engine.dispose()

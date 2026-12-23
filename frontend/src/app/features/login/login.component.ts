@@ -3,6 +3,7 @@ import { FormBuilder, ReactiveFormsModule, Validators } from '@angular/forms';
 import { Router } from '@angular/router';
 import { AuthService } from '../../core/services/auth.service';
 import { ToastService } from '../../core/services/toast.service';
+import { environment } from '../../../environments/environment';
 
 @Component({
   standalone: true,
@@ -30,15 +31,17 @@ import { ToastService } from '../../core/services/toast.service';
         </button>
       </form>
 
-      <div class="demo-box">
-        <small>Demo accounts (click to fill):</small>
-        <div class="demo-grid">
-          <button type="button" (click)="fill('admin@datastraw.com','admin')">Admin</button>
-          <button type="button" (click)="fill('manager@datastraw.com','manager')">Manager</button>
-          <button type="button" (click)="fill('podlead@datastraw.com','lead')">Pod Lead</button>
-          <button type="button" (click)="fill('employee@datastraw.com','employee')">Employee</button>
+      @if (!environment.production) {
+        <div class="demo-box">
+          <small>Demo accounts (click to fill):</small>
+          <div class="demo-grid">
+            <button type="button" (click)="fill('admin@datastraw.com','admin')">Admin</button>
+            <button type="button" (click)="fill('manager@datastraw.com','manager')">Manager</button>
+            <button type="button" (click)="fill('podlead@datastraw.com','lead')">Pod Lead</button>
+            <button type="button" (click)="fill('employee@datastraw.com','employee')">Employee</button>
+          </div>
         </div>
-      </div>
+      }
     </section>
   </main>`,
   styles: [`
@@ -57,14 +60,15 @@ import { ToastService } from '../../core/services/toast.service';
   `],
 })
 export class LoginComponent {
+  protected readonly environment = environment;
   private fb = inject(FormBuilder);
   private auth = inject(AuthService);
   private toast = inject(ToastService);
   private router = inject(Router);
 
   form = this.fb.nonNullable.group({
-    email: ['admin@datastraw.com', [Validators.required, Validators.email]],
-    password: ['admin', Validators.required],
+    email: [environment.production ? '' : 'admin@datastraw.com', [Validators.required, Validators.email]],
+    password: [environment.production ? '' : 'admin', Validators.required],
   });
   loading = false;
   error = '';
